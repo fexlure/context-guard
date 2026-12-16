@@ -1,6 +1,6 @@
 ![Qwen Guard](assets/header.svg)
 
-**English** · [Русский](README.ru.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json)
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
