@@ -6,9 +6,9 @@ An independent OpenCode plugin for long coding sessions with local Qwen models. 
 
 ## Results · before and after
 
-Same recorded tool responses, replayed with filtering off and with **Guard v4**. The unit is characters sent back to the model.
+Same recorded tool responses, replayed with filtering off and with **Context Guard**. The unit is characters sent back to the model.
 
-| Workload | Before | After | Reduction |
+| Workload | Without Guard | With Guard | Reduction |
 |:--|--:|--:|--:|
 | 250 file reads | 2,111,200 | 508,212 | **75.9%** |
 | 175 shell calls | 519,493 | 407,574 | **21.5%** |
@@ -16,22 +16,22 @@ Same recorded tool responses, replayed with filtering off and with **Guard v4**.
 
 The sample spans 20 compaction cycles in one coding session. Shorter tool output leaves more space for code and instructions. These figures measure text volume, not inference speed or task completion. Private session data is excluded from the repository.
 
-## Live coding · three 10-minute windows
+## Live coding · two 10-minute windows
 
-One OpenCode conversation on 16 December 2026. **Before** used the original summary plugin. **V1** added output filtering and loop reminders. **V2** included per-file line hashes, recent test results and a guided next step after compaction. These are comparison labels, not release numbers.
+One OpenCode session on 16 December 2026. The baseline used the original summary plugin without Guard filters. Guard added line hashes, test history and next-step guidance. Both samples predate Git checks.
 
-| Metric | Before | V1 | V2 |
-|:--|--:|--:|--:|
-| Time window · UTC+3 | 20:09–20:19 | 20:35:30–20:45:30 | 20:57–21:07 |
-| Observed context growth · tokens | 375,863 | 150,877 | 89,759 |
-| Tokens per minute of context growth | 37,586 | 15,088 | 8,976 |
-| Tool output · characters | 1,063,857 | 397,502 | 147,326 |
-| Compactions | 8 | 3 | 2 |
-| Total compaction time | 33.5 s | 15.0 s | 9.8 s |
-| File reads | 118 | 22 | 17 |
-| Shell calls | 41 | 74 | 60 |
-| Completed edit calls | 0 | 5 | 28 |
-| Completed write calls | 0 | 1 | 2 |
+| Metric | Without Guard | With Guard |
+|:--|--:|--:|
+| Time window · UTC+3 | 20:09–20:19 | 20:57–21:07 |
+| Observed context growth · tokens | 375,863 | 89,759 |
+| Tokens per minute of context growth | 37,586 | 8,976 |
+| Tool output · characters | 1,063,857 | 147,326 |
+| Compactions | 8 | 2 |
+| Total compaction time | 33.5 s | 9.8 s |
+| File reads | 118 | 17 |
+| Shell calls | 41 | 60 |
+| Completed edit calls | 0 | 28 |
+| Completed write calls | 0 | 2 |
 
 **8 → 2 compactions** in these windows. The agent moved from investigation to implementation. Different tasks and starting context sizes make this an observation, not a controlled speed benchmark. Context growth sums changes in reported input plus cache reads between consecutive calls, restarting the calculation after each compaction. It is distinct from text generation speed. Tool counts measure calls, not unique files.
 
@@ -56,20 +56,9 @@ The original JavaScript build ran on the Mac, where files and tools stayed local
 | Compaction | auto on · background off · keep 3,072 · buffer 6,144 · fast summary ≤ 1,300 tokens · thinking off |
 | Workload | Rust · TypeScript · PostgreSQL · Valkey · Redpanda · Docker Compose |
 
-<details>
-<summary>Live session observations · earlier v1 and v2 builds</summary>
+Guard checks HEAD and local changes before handoff. It flags repeated plans and filters completed task IDs from committed, unchanged status files. Explicit verification requests take priority. Disable Git checks with `GUARD_GIT=0`.
 
-| Two five-minute windows in the same chat | Before (v1) | After (v2) |
-|:--|--:|--:|
-| Observed context growth between resets, tokens | 124,560 | 67,387 |
-| Tool output, characters | 344,262 | 213,138 |
-| Completed tool calls | 73 | 46 |
-| Compactions | 2 | 2 |
-| Total time spent compacting | 9.94 s | 9.76 s |
-
-The tasks and tool counts differed. These observations cannot establish a speedup or fewer compactions. The current plugin has also been tested with synthetic inputs and a local mock API.
-
-</details>
+`WORK_STATE.md` · `TASKS.md` · `TODO.md` · `docs/audit-followup.md` · `frontend/lib/status.ts`
 
 ## Quick start
 
@@ -127,7 +116,7 @@ Skip the binary override if `opencode` is already on PATH. On Windows use the na
 | Shell | Recognizes selected inspection commands such as cat, sed -n, head and grep. Compares blocks of text across calls. Commands still run. Native PowerShell commands are outside this filter. |
 | Output limits | Roughly 6,400 characters for broad reads and 4,200 for recognized shell output, plus notes. The middle of long results may be omitted. Request an exact excerpt before editing. |
 | Handoff | A fast summary records Goal, State and Next. When Next contains several list items, the first stays active. A reminder lasts up to four context preparations and clears on a new prompt or an attempted edit. |
-| Test evidence | Keeps up to four recognized Cargo package test reports in memory for the next handoff. Historical results never replace a fresh test. |
+| Test evidence | The session cache retains up to four test summaries. Visible skips, failures and inconclusive runs are distinguished from reported passes. Silent skips cannot be detected. Retest after changes. |
 
 The file range cache stores hashed paths, line numbers and content hashes in `~/.qwen-guard/state/qwen-guard-v4`. It keeps up to 32 paths and 2,048 lines per path per session. An edit with a known path invalidates that entry. A later read compares the actual text again. The shell cache is temporary. OpenCode's normal chat history can still contain source text.
 
@@ -138,7 +127,7 @@ Use a disposable project with a long source file. Ask the agent to read it twice
 Run the offline regression suite from this repository. It uses Node built-ins, a stub plugin host and a mock summary response.
 
 ```sh
-node --test tests/ranges.test.mjs tests/handoff.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Existing profile and rollback
