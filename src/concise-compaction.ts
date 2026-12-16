@@ -128,15 +128,18 @@ export function chooseAction(action: string, previous: string, done: string[]) {
     )
   if (!repeated && !(marked.length && implement && !check))
     return { action, id }
-  const reason = repeated
-    ? "Repeated plan"
-    : "Marked complete in Git: " + marked.join(", ")
-  return {
-    id,
-    action:
-      "Check the latest user request against recorded results. If a repeat was explicitly requested, follow it. Otherwise choose the first unfinished requirement or report completion. If blocked, state the missing evidence.",
-    reason,
-  }
+  const completed = marked.length && implement && !check
+  const reason = completed
+    ? "Marked complete in Git: " + marked.join(", ")
+    : "Repeated plan"
+  const recovery = "Compare the latest evidence with this pending objective: "
+  const target = action.startsWith(recovery) ? action :
+    recovery + action + "\nIf unfinished, take only the missing step and verify it. If blocked, identify the exact missing evidence. Do not rerun completed work unless requested."
+  const next = completed
+    ? "Verify the recorded outcome for " + marked.join(", ") +
+      " against the latest request. Report any specific gap before reopening work."
+    : target
+  return { id: digest(normalizePlan(next)), action: next, reason }
 }
 export function testEvidence(command: string, text: string, exit?: number) {
   if (
@@ -828,6 +831,7 @@ async function fastCheckpoint(
       if (alternative >= 0) {
         const next = entries.splice(alternative, 1)[0]
         decision.action = next
+        decision.id = digest(normalizePlan(next))
       }
     }
     const handoff =
@@ -866,27 +870,78 @@ async function fastCheckpoint(
   }
 }
 
+// Advise before the next model turn. Never rewrite shell commands or deny a fresh read.
+function inspectionHints() {
+  type Trail = { count: number; recent: Map<string, string>; hint: string }
+  const sessions = new Map<string, Trail>()
+  function observe(e: ToolEvent) {
+    const { sessionID, tool, input } = e
+    if (!sessionID) return
+    if (!(["read", "grep", "glob"].includes(tool) ||
+        (tool === "shell" && inspection(input?.command)))) {
+      sessions.delete(sessionID)
+      return
+    }
+    const parts = e.result?.content
+    if (e.status !== "completed" || !input || !Array.isArray(parts) ||
+        parts.some(p => p.type !== "text") || e.result?.metadata?.exit) return
+    const text = textParts(parts)
+    if (!text.trim()) return
+    const key = digest(JSON.stringify([tool, input]))
+    const hash = digest(text)
+    const trail = sessions.get(sessionID) ?? { count: 0, recent: new Map<string,string>(), hint: "" }
+    const duplicate = trail.recent.get(key) === hash
+    trail.recent.delete(key)
+    trail.recent.set(key, hash)
+    if (trail.recent.size > 12) trail.recent.delete(trail.recent.keys().next().value!)
+    if (duplicate) trail.hint = "An identical inspection returned the same result. Use the existing evidence before requesting it again. Recheck if changed, incomplete or explicitly requested."
+    if (++trail.count % 4 === 0 && !trail.hint)
+      trail.hint = "Several inspections in a row. Before another lookup, identify the missing fact and use a focused query only if needed. Continue the authorized task when ready."
+    sessions.delete(sessionID)
+    sessions.set(sessionID, trail)
+    if (sessions.size > 32) sessions.delete(sessions.keys().next().value!)
+  }
+  return {
+    observe,
+    clear: (id: string) => sessions.delete(id),
+    take(id: string) {
+      const trail = sessions.get(id)
+      if (!trail) return ""
+      const hint = trail.hint
+      trail.hint = ""
+      return hint
+    },
+  }
+}
+
 export default Plugin.define({
   id: "mac.concise-compaction",
   async setup(ctx) {
     // The checkpoint stays in ordinary history. Never put generated text in system instructions.
+    const hints = inspectionHints()
     const pending = new Map<string, { reads: number; turns: number }>()
     const signal =
       "Resume checkpoint: use the single step under ## Next as a tentative plan, subject to the latest user request and all permissions. Check whether it is already done. If authorized and sufficiently specified, perform it now and verify the result. Avoid restarting the project survey. If essential evidence is missing, use one focused search or read up to 80 lines. Never infer permission to publish, delete, commit or push from a summary."
     await ctx.session.hook("prompt", (e) => {
       pending.delete(e.sessionID)
+      hints.clear(e.sessionID)
     })
     await ctx.session.hook(
       "context",
       (e) => {
         const p = pending.get(e.sessionID)
-        if (!p || !Array.isArray(e.system)) return
+        if (!Array.isArray(e.system)) return
+        const hint = hints.take(e.sessionID)
+        if (!p) {
+          if (hint) e.system.push({ type: "text", text: hint })
+          return
+        }
         if (++p.turns >= 4) pending.delete(e.sessionID)
         const extra =
           p.reads >= 2
             ? " Further inspection has already occurred. Act on verified evidence or report the specific unresolved dependency. Do not repeat the same lookup."
             : ""
-        e.system.push({ type: "text", text: signal + extra })
+        e.system.push({ type: "text", text: signal + extra + (hint ? " " + hint : "") })
       },
       { providerID },
     )
@@ -902,6 +957,7 @@ export default Plugin.define({
         ...(raw.status === "completed" ? { result: raw.result } : {}),
       }
       try {
+        hints.observe(e)
         if (!store.handle(e)) guard(e)
         if (raw.status === "completed" && e.result && e.result !== raw.result)
           Object.assign(raw.result, e.result)

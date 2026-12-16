@@ -106,7 +106,51 @@ test("Git evidence, dirty checkout, restart and stale Next", async (t) => {
   assert.match(event.result.summary, /Git HEAD/)
   assert.match(event.result.summary, /SKIP/)
   assert.equal(event.result.summary.split("## Next\n")[1], "- Verify A4")
+  const promoted = mod.chooseAction("- Verify A4", "", []).id
+  assert.ok(event.result.summary.includes("Plan fingerprint " + promoted))
   writeFileSync(join(cwd, "TASKS.md"), "- [ ] A3 reopened")
   assert.deepEqual((await mod.gitFacts(cwd)).done, [])
   assert.equal(await mod.gitFacts(root), undefined)
+})
+
+test("A repeated single step retains the target without nesting recovery prompts", () => {
+  const task = "Implement A4 in services/partner/src/config.rs"
+  const first = mod.chooseAction(task, "## Next\n" + task, [])
+  assert.match(first.action, /config\.rs/)
+  assert.match(first.action, /unfinished/)
+  const second = mod.chooseAction(first.action, "## Next\n" + first.action, [])
+  assert.equal(second.action, first.action)
+  const done = mod.chooseAction(task, "## Next\n" + task, ["A4"])
+  assert.match(done.reason, /Marked complete/)
+  assert.doesNotMatch(done.action, /Implement A4/)
+  assert.match(done.action, /A4/)
+})
+
+test("Inspect reminders precede the next generation, isolate sessions and reset on edits", async () => {
+  const hooks = {}
+  const hook = (k, f) => (hooks[k] = f)
+  await mod.default.setup({session:{hook}, tool:{hook}})
+  const hint = (sessionID="a") => {
+    const e = {sessionID, system:[]}
+    hooks.context(e)
+    return e.system[0]?.text ?? ""
+  }
+  const call = (command, text="secret value") => hooks["execute.after"]({
+    sessionID:"a", tool:"shell", status:"completed", input:{command},
+    result:{metadata:{exit:0},content:[{type:"text",text}]}
+  })
+  call("cat private.txt")
+  call("cat private.txt","changed")
+  assert.equal(hint(),"")
+  call("cat private.txt","changed")
+  assert.equal(hint("b"),"")
+  assert.match(hint(),/same result/)
+  assert.equal(hint(),"")
+  call("cat private.txt","changed")
+  hooks["execute.after"]({sessionID:"a",tool:"edit",status:"completed"})
+  assert.equal(hint(),"")
+  for(let i=0;i<4;i++) call("cat file"+i)
+  assert.match(hint(),/focused/)
+  hooks.prompt({sessionID:"a"})
+  assert.equal(hint(),"")
 })
