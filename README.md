@@ -18,20 +18,19 @@ The sample spans 20 compaction cycles in one coding session. Shorter tool output
 
 ## Live coding · two 10-minute windows
 
-One OpenCode session on 16 December 2026. The baseline used the original summary plugin without Guard filters. Guard added line hashes, test history and next-step guidance. Both samples predate Git checks.
+The two samples come from one OpenCode session on 16 December 2026. The baseline used the original summary plugin without Guard filters. The updated Guard checked Git status and completed task IDs at handoff. The Guard session was idle for the final 49 seconds. The per-minute average includes that time.
 
 | Metric | Without Guard | With Guard |
 |:--|--:|--:|
-| Time window · UTC+3 | 20:09–20:19 | 20:57–21:07 |
-| Observed context growth · tokens | 375,863 | 89,759 |
-| Tokens per minute of context growth | 37,586 | 8,976 |
-| Tool output · characters | 1,063,857 | 147,326 |
+| Observed context growth · tokens | 375,863 | 87,019 |
+| Tokens per minute of context growth | 37,586 | 8,702 |
+| Tool output · characters | 1,063,857 | 151,587 |
 | Compactions | 8 | 2 |
-| Total compaction time | 33.5 s | 9.8 s |
-| File reads | 118 | 17 |
-| Shell calls | 41 | 60 |
-| Completed edit calls | 0 | 28 |
-| Completed write calls | 0 | 2 |
+| Total compaction time | 33.5 s | 10.2 s |
+| File reads | 118 | 24 |
+| Shell calls | 41 | 48 |
+| Completed edit calls | 0 | 19 |
+| Completed write calls | 0 | 1 |
 
 **8 → 2 compactions** in these windows. The agent moved from investigation to implementation. Different tasks and starting context sizes make this an observation, not a controlled speed benchmark. Context growth sums changes in reported input plus cache reads between consecutive calls, restarting the calculation after each compaction. It is distinct from text generation speed. Tool counts measure calls, not unique files.
 
