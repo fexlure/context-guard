@@ -109,7 +109,7 @@ function memory() {
       try {
         unlinkSync(temp)
       } catch {}
-      console.warn("qwen-guard: range cache unavailable; continuing in memory")
+      console.warn("context-guard: range cache unavailable; continuing in memory")
     }
   }
   function handle(e: ToolEvent) {
@@ -672,7 +672,7 @@ export default Plugin.define({
         if (raw.status === "completed" && e.result && e.result !== raw.result)
           Object.assign(raw.result, e.result)
       } catch {
-        console.warn("qwen-guard: returning original result")
+        console.warn("context-guard: returning original result")
       }
       const step = pending.get(e.sessionID)
       if (step) {

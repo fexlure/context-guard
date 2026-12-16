@@ -1,8 +1,8 @@
-![Qwen Guard](assets/header.svg)
+![Context Guard](assets/header.svg)
 
 [English](README.md) · [Русский](README.ru.md) · **简体中文** · [插件源码](plugins/concise-compaction.js) · [配置示例](opencode.example.json)
 
-Qwen Guard 是一款独立开发的 OpenCode 插件，适合使用本地部署的通义千问（Qwen）模型进行长时间编程。它会精简重复的文件内容和终端输出，记录模型已经看过的代码行，并在压缩上下文后提醒模型继续执行下一步。
+Context Guard 是一款独立开发的 OpenCode 插件，适合使用本地部署的通义千问（Qwen）模型进行长时间编程。它会精简重复的文件内容和终端输出，记录模型已经看过的代码行，并在压缩上下文后提醒模型继续执行下一步。
 
 ## 效果对比
 
@@ -38,14 +38,14 @@ Qwen Guard 是一款独立开发的 OpenCode 插件，适合使用本地部署�
 1. 克隆仓库，然后在接口返回的 `data` 数组中找到模型的准确 `id`。
 
 ```sh
-git clone https://github.com/fexlure/qwen-guard.git "$HOME/qwen-guard"
+git clone https://github.com/fexlure/context-guard.git "$HOME/context-guard"
 curl http://127.0.0.1:8080/v1/models
 ```
 
 2. **在要开发的项目目录中**打开终端。将 MODEL_ID 替换为上一步获取的模型 ID，将 65536 替换为推理引擎实际配置的上下文窗口大小。此预设要求窗口至少为 16,384 个 token。
 
 ```sh
-node "$HOME/qwen-guard/start.mjs" "MODEL_ID" 65536
+node "$HOME/context-guard/start.mjs" "MODEL_ID" 65536
 ```
 
 3. 要继续使用此配置下的上一次会话，请在同一项目目录中运行上述命令，并在末尾加上 `--continue`。启动脚本将数据单独保存在 `~/.qwen-guard` 中，因此这里不会显示原有 OpenCode 配置下的会话。
@@ -105,7 +105,9 @@ node --test tests/ranges.test.mjs tests/handoff.test.mjs
 
 建议为 Qwen 使用独立配置。先将原文件备份到 plugins 目录之外，再将[插件](plugins/concise-compaction.js)复制到该配置的 plugins 目录，确保只加载一份。参照[配置示例](opencode.example.json)合并设置。保留提供商 ID `qwen-local`，替换两处 modelID，并将 `QWEN_LOCAL_MODEL` 设为相同的模型 ID。`QWEN_LOCAL_ENDPOINT` 应与 baseURL 一致，包含末尾的 /v1。每个模型条目的 input 值应等于 context 减去 output。若要持久保存行哈希，请将 XDG_STATE_HOME 指向个人专用状态目录。工具过滤对加载该插件的整个配置生效。
 
-如果使用独立启动脚本，更新前请关闭客户端，再运行 `git -C "$HOME/qwen-guard" pull --ff-only`。如需回退，请跳过 start.mjs，直接使用原来的 OpenCode 配置启动，或恢复手动安装前的备份。如需重置读取记录，请先关闭客户端，仅清理文件行缓存目录。请保留 data 目录中的会话历史。
+如果使用独立启动脚本，更新前请关闭客户端，再运行 `git -C "$HOME/context-guard" pull --ff-only`。如需回退，请跳过 start.mjs，直接使用原来的 OpenCode 配置启动，或恢复手动安装前的备份。如需重置读取记录，请先关闭客户端，仅清理文件行缓存目录。请保留 data 目录中的会话历史。
+
+> 已有安装可继续使用原来的项目目录。隐藏的配置和缓存目录保留原名，以便继续访问聊天记录。
 
 ## TypeScript
 

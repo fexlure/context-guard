@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512" role="img" aria-label="Context Guard">
+<rect width="120" height="120" rx="25" fill="#111119"/>
+<path fill="#bca7ff" d="M109 24 60 6 11 24v31c0 26 18 46 49 60l17-9-17-10C39 85 28 72 28 55V36l32-12 49 18Z"/>
+<path fill="#83ebce" d="M109 51H61v15h28c-3 7-8 12-15 17l-7 5 16 10c17-13 26-27 26-47Z"/>
+</svg>

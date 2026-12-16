@@ -52,7 +52,7 @@ function memory() {
                 unlinkSync(temp);
             }
             catch { }
-            console.warn("qwen-guard: range cache unavailable; continuing in memory");
+            console.warn("context-guard: range cache unavailable; continuing in memory");
         }
     }
     function handle(e) {
@@ -560,7 +560,7 @@ export default Plugin.define({
                     Object.assign(raw.result, e.result);
             }
             catch {
-                console.warn("qwen-guard: returning original result");
+                console.warn("context-guard: returning original result");
             }
             const step = pending.get(e.sessionID);
             if (step) {

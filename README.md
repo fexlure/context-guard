@@ -1,4 +1,4 @@
-![Qwen Guard](assets/header.svg)
+![Context Guard](assets/header.svg)
 
 **English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json)
 
@@ -38,14 +38,14 @@ Tested with OpenCode **2.4.5** on macOS and Node.js 24. Use a build that support
 1. Clone once and check your server's model ID in the `data` array.
 
 ```sh
-git clone https://github.com/fexlure/qwen-guard.git "$HOME/qwen-guard"
+git clone https://github.com/fexlure/context-guard.git "$HOME/context-guard"
 curl http://127.0.0.1:8080/v1/models
 ```
 
 2. Open a terminal **in the project you want to work on**. Replace MODEL_ID with the exact server ID and 65536 with your configured context size. The preset requires at least 16384 tokens.
 
 ```sh
-node "$HOME/qwen-guard/start.mjs" "MODEL_ID" 65536
+node "$HOME/context-guard/start.mjs" "MODEL_ID" 65536
 ```
 
 3. To continue the last chat in this profile, append `--continue`. Use the same directory. The launcher uses a separate data directory under `~/.qwen-guard`, so chats from your normal profile will not appear here.
@@ -105,7 +105,9 @@ node --test tests/ranges.test.mjs tests/handoff.test.mjs
 
 For a dedicated Qwen profile, back up its files outside the plugins directory. Copy [the plugin](plugins/concise-compaction.js) into that profile's plugins folder once. Merge [the example](opencode.example.json) with your config. Keep provider ID `qwen-local`, replace both model IDs and set `QWEN_LOCAL_MODEL` to the same ID. Match `QWEN_LOCAL_ENDPOINT` to baseURL including /v1. For each model entry set input to context minus output. Set XDG_STATE_HOME to a private state directory for persistent line hashes. Tool filtering applies across the loaded profile.
 
-To update the standalone checkout, close the client and run `git -C "$HOME/qwen-guard" pull --ff-only`. To roll back, launch your original OpenCode profile without start.mjs or restore your manual backup. Close the client before clearing only the range cache. Keep the data folder if you need chat history.
+To update the standalone checkout, close the client and run `git -C "$HOME/context-guard" pull --ff-only`. To roll back, launch your original OpenCode profile without start.mjs or restore your manual backup. Close the client before clearing only the range cache. Keep the data folder if you need chat history.
+
+> Existing installations can keep the old checkout directory. The hidden profile and cache paths retain their original names to preserve chat history.
 
 ## TypeScript
 

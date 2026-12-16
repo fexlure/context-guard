@@ -35,7 +35,7 @@ for (const entry of Object.values(provider.models)) {
     entry.limit.context = context;
     entry.limit.input = context - entry.limit.output;
 }
-const profile = mkdtempSync(join(tmpdir(), "qwen-guard-"));
+const profile = mkdtempSync(join(tmpdir(), "context-guard-"));
 try {
     mkdirSync(join(profile, "plugins"));
     copyFileSync(new URL("./plugins/concise-compaction.js", import.meta.url), join(profile, "plugins", "concise-compaction.js"));
