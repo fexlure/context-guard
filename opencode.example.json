@@ -1,0 +1,63 @@
+{
+  "model": "qwen-local/qwen4",
+  "small_model": "qwen-local/qwen4",
+  "enabled_providers": [
+    "qwen-local"
+  ],
+  "share": "disabled",
+  "update": false,
+  "agents": {
+    "compaction": {
+      "model": "qwen-local/qwen4-summary"
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "background": false,
+    "keep": {
+      "tokens": 3072
+    },
+    "buffer": 6144
+  },
+  "providers": {
+    "qwen-local": {
+      "name": "Qwen local",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      },
+      "models": {
+        "qwen4": {
+          "name": "Qwen4 35B local",
+          "modelID": "REPLACE_MODEL_ID",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "context": 70144,
+            "output": 4096,
+            "input": 66048
+          },
+          "body": {
+            "reasoning_budget_tokens": 1024
+          }
+        },
+        "qwen4-summary": {
+          "name": "Qwen4 35B summary",
+          "modelID": "REPLACE_MODEL_ID",
+          "limit": {
+            "context": 70144,
+            "output": 6144,
+            "input": 64000
+          },
+          "body": {
+            "reasoning_budget_tokens": 0,
+            "chat_template_kwargs": {
+              "enable_thinking": false
+            }
+          }
+        }
+      }
+    }
+  }
+}
