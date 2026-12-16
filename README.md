@@ -16,6 +16,46 @@ Same recorded tool responses, replayed with filtering off and with **Guard v4**.
 
 The sample spans 20 compaction cycles in one coding session. Shorter tool output leaves more space for code and instructions. These figures measure text volume, not inference speed or task completion. Private session data is excluded from the repository.
 
+## Live coding · three 10-minute windows
+
+One OpenCode conversation on 16 December 2026. **Before** used the original summary plugin. **V1** added output filtering and loop reminders. **V2** included per-file line hashes, recent test results and a guided next step after compaction. These are comparison labels, not release numbers.
+
+| Metric | Before | V1 | V2 |
+|:--|--:|--:|--:|
+| Time window · UTC+3 | 20:09–20:19 | 20:35:30–20:45:30 | 20:57–21:07 |
+| Observed context growth · tokens | 375,863 | 150,877 | 89,759 |
+| Tokens per minute of context growth | 37,586 | 15,088 | 8,976 |
+| Tool output · characters | 1,063,857 | 397,502 | 147,326 |
+| Compactions | 8 | 3 | 2 |
+| Total compaction time | 33.5 s | 15.0 s | 9.8 s |
+| File reads | 118 | 22 | 17 |
+| Shell calls | 41 | 74 | 60 |
+| Completed edit calls | 0 | 5 | 28 |
+| Completed write calls | 0 | 1 | 2 |
+
+**8 → 2 compactions** in these windows. The agent moved from investigation to implementation. Different tasks and starting context sizes make this an observation, not a controlled speed benchmark. Context growth sums changes in reported input plus cache reads between consecutive calls, restarting the calculation after each compaction. It is distinct from text generation speed. Tool counts measure calls, not unique files.
+
+### Hardware and software used in the live session
+
+The original JavaScript build ran on the Mac, where files and tools stayed local. The server ran inference. The later TypeScript port and generic preset were outside this measurement. This is a reference setup, not a hardware requirement.
+
+| Component | Configuration |
+|:--|:--|
+| Client | MacBook Pro · Apple M1 Pro · 8 CPU cores · 16 GiB · macOS 27.0 |
+| Agent | OpenCode 2.4.5 · local JavaScript plugin · Node.js 24.11.0 (project scripts) |
+| Inference path | OpenCode → SSH tunnel → OpenAI-compatible API → Strata |
+| Server | Ubuntu 26.04.1 LTS · AMD Ryzen 5 7500F (6C/12T) · 32 GB RAM |
+| GPU | NVIDIA GeForce RTX 3070 · 8 GiB VRAM · 140 W power limit |
+| Runtime | Strata q4_lite 0.1.77 · CUDA 13 build · NVIDIA 620.73.04 (CUDA UMD 13.5) |
+| Model | Unsloth Qwen4-35B-A3B · GGUF UD-IQ4_XS · trunk + PLE |
+| Context / KV | 70,144 tokens · INT8 · 16,384 resident · prefill 4,096 |
+| Experts | expert-cache auto · VRAM reserve 212 MiB |
+| Decoding | MTP · `--spec 3 --spec-min-p 0.5` · thinking on · effort high |
+| Vision | CPU · 4 threads · BF16 mmproj |
+| OpenCode | input 66,048 · output 4,096 · reasoning budget 1,024 |
+| Compaction | auto on · background off · keep 3,072 · buffer 6,144 · fast summary ≤ 1,300 tokens · thinking off |
+| Workload | Rust · TypeScript · PostgreSQL · Valkey · Redpanda · Docker Compose |
+
 <details>
 <summary>Live session observations · earlier v1 and v2 builds</summary>
 

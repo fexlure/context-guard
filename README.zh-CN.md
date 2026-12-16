@@ -16,6 +16,46 @@ Context Guard 是一款独立开发的 OpenCode 插件，适合使用本地部�
 
 样本来自同一次编程会话，涵盖 20 个上下文压缩周期。精简工具输出可以为代码和指令留出更多上下文空间。上述数据只反映文本量的变化，无法据此推断模型推理速度或任务完成时间。仓库中未包含私人会话记录。
 
+## 实际编程会话 · 三个 10 分钟时段
+
+数据来自 2026 年 12 月 16 日的同一次 OpenCode 会话。**初始**使用原有摘要插件。**V1** 增加输出过滤和重复操作提醒。**V2** 加入按文件记录的行哈希、近期测试结果和压缩后的下一步提示。这里的 V1、V2 仅表示观测阶段，并非发布版本号。
+
+| 指标 | 初始 | V1 | V2 |
+|:--|--:|--:|--:|
+| 时段 · UTC+3 | 20:09–20:19 | 20:35:30–20:45:30 | 20:57–21:07 |
+| 观测到的上下文增量 · token | 375,863 | 150,877 | 89,759 |
+| 每分钟上下文增量 · token | 37,586 | 15,088 | 8,976 |
+| 工具输出 · 字符 | 1,063,857 | 397,502 | 147,326 |
+| 压缩次数 | 8 | 3 | 2 |
+| 压缩总耗时 | 33.5 秒 | 15.0 秒 | 9.8 秒 |
+| 文件读取次数 | 118 | 22 | 17 |
+| 终端命令次数 | 41 | 74 | 60 |
+| 已完成的 edit 调用 | 0 | 5 | 28 |
+| 已完成的 write 调用 | 0 | 1 | 2 |
+
+所选时段内，**压缩次数从 8 次降至 2 次**。代理从分析阶段进入了实现阶段。任务和初始上下文占用不同，因此不能将全部变化归因于插件。上下文增量按相邻请求的输入 token 与缓存读取 token 之和的变化累计，每次压缩后重新计数。该指标不代表生成速度。工具调用次数与不同文件的数量也不等同。
+
+### 实测硬件和软件环境
+
+Mac 运行原始 JavaScript 插件并负责项目文件和工具操作，服务器负责模型推理。测量时尚未迁移至 TypeScript 或引入 generic 模式。此配置仅供参考，并非最低硬件要求。
+
+| 组件 | 配置 |
+|:--|:--|
+| 客户端 | MacBook Pro · Apple M1 Pro · 8 CPU cores · 16 GiB · macOS 27.0 |
+| 编程代理 | OpenCode 2.4.5 · local JavaScript plugin · Node.js 24.11.0 (project scripts) |
+| 请求路径 | OpenCode → SSH tunnel → OpenAI-compatible API → Strata |
+| 推理服务器 | Ubuntu 26.04.1 LTS · AMD Ryzen 5 7500F (6C/12T) · 32 GB RAM |
+| 显卡 | NVIDIA GeForce RTX 3070 · 8 GiB VRAM · 140 W power limit |
+| 推理引擎与驱动 | Strata q4_lite 0.1.77 · CUDA 13 build · NVIDIA 620.73.04 (CUDA UMD 13.5) |
+| 模型 | Unsloth Qwen4-35B-A3B · GGUF UD-IQ4_XS · trunk + PLE |
+| 上下文与 KV 缓存 | 70,144 tokens · INT8 · 16,384 resident · prefill 4,096 |
+| 专家缓存 | expert-cache auto · VRAM reserve 212 MiB |
+| 解码 | MTP · `--spec 3 --spec-min-p 0.5` · thinking on · effort high |
+| 视觉编码 | CPU · 4 threads · BF16 mmproj |
+| OpenCode | input 66,048 · output 4,096 · reasoning budget 1,024 |
+| 自动压缩 | auto on · background off · keep 3,072 · buffer 6,144 · fast summary ≤ 1,300 tokens · thinking off |
+| 开发任务 | Rust · TypeScript · PostgreSQL · Valkey · Redpanda · Docker Compose |
+
 <details>
 <summary>实际会话观测数据 · 早期版本 v1 与 v2</summary>
 
