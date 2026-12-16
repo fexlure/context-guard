@@ -50,6 +50,14 @@ node "$HOME/qwen-guard/start.mjs" "MODEL_ID" 65536
 
 3. 要继续使用此配置下的上一次会话，请在同一项目目录中运行上述命令，并在末尾加上 `--continue`。启动脚本将数据单独保存在 `~/.qwen-guard` 中，因此这里不会显示原有 OpenCode 配置下的会话。
 
+### 其他本地模型
+
+如果服务兼容 OpenAI API 且支持工具调用，可为 DeepSeek、Llama、Gemma 等模型尝试 generic 模式。先设置以下变量，再使用实际模型 ID 运行相同的启动命令。此模式会省略 Qwen 专用推理参数，默认模式为 qwen。请求格式已通过模拟 API 验证，尚未逐一测试这些模型系列。
+
+| macOS / Linux | PowerShell |
+|---|---|
+| `export GUARD_PRESET=generic` | `$env:GUARD_PRESET = "generic"` |
+
 ### 自定义服务地址或可执行文件路径
 
 启动前，在同一个终端中设置以下环境变量。如果推理服务运行在另一台计算机上，可以通过 SSH 隧道将它映射到本机端口。
@@ -98,3 +106,7 @@ node --test tests/ranges.test.mjs tests/handoff.test.mjs
 建议为 Qwen 使用独立配置。先将原文件备份到 plugins 目录之外，再将[插件](plugins/concise-compaction.js)复制到该配置的 plugins 目录，确保只加载一份。参照[配置示例](opencode.example.json)合并设置。保留提供商 ID `qwen-local`，替换两处 modelID，并将 `QWEN_LOCAL_MODEL` 设为相同的模型 ID。`QWEN_LOCAL_ENDPOINT` 应与 baseURL 一致，包含末尾的 /v1。每个模型条目的 input 值应等于 context 减去 output。若要持久保存行哈希，请将 XDG_STATE_HOME 指向个人专用状态目录。工具过滤对加载该插件的整个配置生效。
 
 如果使用独立启动脚本，更新前请关闭客户端，再运行 `git -C "$HOME/qwen-guard" pull --ff-only`。如需回退，请跳过 start.mjs，直接使用原来的 OpenCode 配置启动，或恢复手动安装前的备份。如需重置读取记录，请先关闭客户端，仅清理文件行缓存目录。请保留 data 目录中的会话历史。
+
+## TypeScript
+
+[插件](src/concise-compaction.ts)和[启动脚本](src/start.mts)使用严格模式的 TypeScript 和 OpenCode 2.4.5 类型。开发时请在 Node 24 下执行 `npm ci` 和 `npm test`，提交源码及两个生成文件。直接运行预构建脚本无需安装 npm 依赖。手动配置时可以用 GUARD_PROVIDER_ID 指定提供商键名。使用 generic 时，还需从两个模型条目的 body 中移除 Qwen 专用参数。

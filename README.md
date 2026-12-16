@@ -50,6 +50,14 @@ node "$HOME/qwen-guard/start.mjs" "MODEL_ID" 65536
 
 3. To continue the last chat in this profile, append `--continue`. Use the same directory. The launcher uses a separate data directory under `~/.qwen-guard`, so chats from your normal profile will not appear here.
 
+### Other local models
+
+For an OpenAI-compatible server with tool calling, try the generic preset with DeepSeek, Llama, Gemma or another model. Set this variable before running the same launcher with your actual model ID. The preset omits Qwen-specific reasoning options. The default is qwen. The generic request format was tested with a mock API. Individual model families have not been benchmarked.
+
+| macOS / Linux | PowerShell |
+|---|---|
+| `export GUARD_PRESET=generic` | `$env:GUARD_PRESET = "generic"` |
+
 ### Custom endpoint or executable
 
 Set these in the same terminal before starting. An SSH tunnel can expose a remote inference server on a loopback port.
@@ -98,3 +106,7 @@ node --test tests/ranges.test.mjs tests/handoff.test.mjs
 For a dedicated Qwen profile, back up its files outside the plugins directory. Copy [the plugin](plugins/concise-compaction.js) into that profile's plugins folder once. Merge [the example](opencode.example.json) with your config. Keep provider ID `qwen-local`, replace both model IDs and set `QWEN_LOCAL_MODEL` to the same ID. Match `QWEN_LOCAL_ENDPOINT` to baseURL including /v1. For each model entry set input to context minus output. Set XDG_STATE_HOME to a private state directory for persistent line hashes. Tool filtering applies across the loaded profile.
 
 To update the standalone checkout, close the client and run `git -C "$HOME/qwen-guard" pull --ff-only`. To roll back, launch your original OpenCode profile without start.mjs or restore your manual backup. Close the client before clearing only the range cache. Keep the data folder if you need chat history.
+
+## TypeScript
+
+Development uses strict TypeScript and the OpenCode 2.4.5 plugin types. Edit [the plugin](src/concise-compaction.ts) and [launcher](src/start.mts) in src. Run `npm ci` and `npm test` with Node 24. Commit both generated files with the sources. Running the prebuilt launcher requires no npm install. Manual profiles can set GUARD_PROVIDER_ID to their provider key. Remove Qwen-specific body options from both entries when using a custom generic profile.
