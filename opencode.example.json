@@ -15,7 +15,7 @@
     "auto": true,
     "background": false,
     "keep": {
-      "tokens": 3072
+      "tokens": 2048
     },
     "buffer": 6144
   },

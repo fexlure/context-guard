@@ -4,6 +4,20 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [1.2.0] — 2026-12-18
+
+### English
+
+Recognize process checks, Docker preparation and API searches. Support quoted paths and unique printf separators. Shorten checkpoint notes and retain 2,048 recent tokens in the example configuration. Suggest reuse after successful long tests while allowing all reruns. Track savings per filter and potential repeat time.
+
+### Русский
+
+Guard распознаёт проверку процессов, подготовку Docker и поиск API. Добавлена поддержка путей в кавычках и уникальных разделителей printf. Сократили заметки и оставили 2 048 последних токенов в примере настройки. После успешного долгого теста Guard предлагает использовать результат. Повторы доступны всегда. Добавили статистику экономии по фильтрам и времени повторов.
+
+### 简体中文
+
+识别进程检查、Docker 准备和 API 查找步骤。支持带引号的路径和唯一的 printf 分隔符。缩短摘要，示例配置保留最近 2,048 个令牌。长测试通过后提示复用结果，始终允许重跑。按过滤器统计节省量并记录可能的重复耗时。
+
 ## [1.1.0] — 2026-12-17
 
 ### English
@@ -53,3 +67,5 @@ Earlier snapshots were unversioned.
 [1.0.0]: https://github.com/fexlure/context-guard/releases/tag/v1.0.0
 
 [1.1.0]: https://github.com/fexlure/context-guard/releases/tag/v1.1.0
+
+[1.2.0]: https://github.com/fexlure/context-guard/releases/tag/v1.2.0

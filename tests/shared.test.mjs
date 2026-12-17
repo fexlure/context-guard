@@ -153,3 +153,79 @@ test("symlink and absolute paths share only unchanged ranges", async (t) => {
   read(file)
   assert.match(shell("cat alias.rs", body), /Unchanged output/)
 })
+
+test("related setup steps are recognized without matching unrelated targets", () => {
+  for (const [plan, tool, input] of [
+    ["Обновить OpenAPI", "grep", { pattern: "partner-api.yaml" }],
+    ["Проверить процесс scripts/check.sh", "shell", { command: "ps -p 28129" }],
+    ["Запустить smoke на Docker", "shell", { command: "docker ps" }],
+    ["Review api.yaml", "glob", { pattern: "**/api.yaml" }],
+  ])
+    assert.equal(mod.planMatch(plan, { tool, input }), "aligned")
+  assert.notEqual(
+    mod.planMatch("Обновить OpenAPI", {
+      tool: "read",
+      input: { path: "notes.md" },
+    }),
+    "aligned",
+  )
+})
+test("long repeats need a prior pass and matching revision, scope and session", () => {
+  let t = 0
+  const r = mod.runs(() => t)
+  const run = (rev, ok = true, ms = 32000) => {
+    r.begin("call", "session", "npm test", root, rev)
+    t += ms
+    return r.finish("call", ok)
+  }
+  assert.equal(run("a"), 0)
+  assert.equal(r.take("session"), true)
+  assert.equal(run("a"), 32000)
+  assert.equal(run("b"), 0)
+  assert.equal(run("b", false), 32000)
+  assert.equal(run("b"), 0)
+  r.reset("session", "три прогона подряд для стабильности")
+  r.reset("session")
+  assert.equal(run("b"), 0)
+  assert.equal(run("b"), 0)
+  r.reset("session", "check")
+  assert.equal(run("b", true, 10), 0)
+  assert.equal(run("b"), 0)
+  assert.equal(run(undefined), 0)
+})
+test("git snapshot distinguishes changed content with the same dirty path", async () => {
+  const { writeFileSync } = await import("node:fs")
+  const dir = mkdtempSync(join(root, "repo-"))
+  const git = (...args) => execFileSync("git", args, { cwd: dir })
+  git("init", "-q")
+  const write = (x) => writeFileSync(join(dir, "item"), x)
+  write("a")
+  git("add", "item")
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "test",
+  )
+  write("b")
+  const before = await mod.revision(dir)
+  assert.ok(before)
+  write("c")
+  assert.notEqual(before, await mod.revision(dir))
+  writeFileSync(join(dir, "unknown"), "x")
+  assert.equal(await mod.revision(dir), undefined)
+})
+test("printf separator with spaces in quoted paths and net accounting", () => {
+  const cmd = "cat 'source file.ts' && printf '====\\n' && cat x.ts"
+  const text = body + "\n====\n" + body
+  shell(cmd, text, 0, "printf")
+  assert.match(shell(cmd, text, 0, "printf"), /Unchanged output/)
+  const stats = JSON.parse(execFileSync(process.execPath, ["stats.mjs", root]))
+  assert.ok(stats.rangeSaved > 0)
+  assert.equal(stats.unattributedChars, 0)
+})

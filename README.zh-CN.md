@@ -1,6 +1,6 @@
 ![Context Guard](assets/header.svg)
 
-[English](README.md) · [Русский](README.ru.md) · **简体中文** · [插件源码](plugins/concise-compaction.js) · [配置示例](opencode.example.json) · [v1.1.0 · 更新日志](CHANGELOG.md)
+[English](README.md) · [Русский](README.ru.md) · **简体中文** · [插件源码](plugins/concise-compaction.js) · [配置示例](opencode.example.json) · [v1.2.0 · 更新日志](CHANGELOG.md)
 
 Context Guard 是一款独立开发的 OpenCode 插件，适合使用本地部署的通义千问（Qwen）模型进行长时间编程。它会精简重复的文件内容和终端输出，记录模型已经看过的代码行，并在压缩上下文后提醒模型继续执行下一步。
 
@@ -150,3 +150,11 @@ node stats.mjs ~/.qwen-guard/state
 ```
 
 传入 OpenCode 的 XDG_STATE_HOME 路径。统计汇总更新后的本地会话。节省的 token 按过滤前后 UTF-16 长度差除以四估算，不代表实际用量或费用。
+
+## 1.2.0
+
+识别进程检查、Docker 准备和 API 查找步骤。支持带引号的路径和唯一的 printf 分隔符。缩短摘要，示例配置保留最近 2,048 个令牌。长测试通过后提示复用结果，始终允许重跑。按过滤器统计节省量并记录可能的重复耗时。
+
+按行范围、日志重叠和通用过滤统计节省的字符，历史数据单列。相同会话、目录和 Git 状态下至少 30 秒的相同测试计入可能的重复耗时。版本未知、有未跟踪文件或识别到稳定性要求时不计。环境变化可能需要重跑。
+
+`rangeSaved` · `logSaved` · `generalSaved` · `unattributedChars` · `longRepeats` · `repeatMs`

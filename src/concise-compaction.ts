@@ -274,17 +274,28 @@ type Source = { path: string; start: number; tail: boolean }
 function sourceOf(command: string): Source | undefined {
   const m = command
     .trim()
+    .replace(
+      /\s+(['"])([\w./ -]+)\1$/,
+      (_, q, path) => " " + path.replaceAll(" ", "\x01"),
+    )
     .match(
       /^(cat|head\s+(?:-n\s*|-)(\d+)|tail\s+(?:-n\s*|-)(\d+)|sed\s+-n\s+['"]?(\d+),(\d+)p['"]?)\s+(?:--\s+)?([^\s;&|<>`$*?'"\\]+)$/,
     )
   if (!m || m[6].startsWith("-")) return
-  return { path: m[6], start: Number(m[4] ?? 1), tail: !!m[3] }
+  return {
+    path: m[6].replaceAll("\x01", " "),
+    start: Number(m[4] ?? 1),
+    tail: !!m[3],
+  }
 }
 function partition(command: string, text: string) {
-  if (/[\r\n]/.test(command)) return
-  const pieces = command.split(
-    /\s*(?:;|&&)\s*echo\s+(['"]?[=:_#-]{3,80}['"]?)\s*(?:;|&&)\s*/,
-  )
+  if (/[\x01\r\n]/.test(command)) return
+  const pieces = command
+    .replace(
+      /(^|;|&&)\s*printf\s+(['"])([=:_#-]{3,80})\\n\2\s*(?=;|&&)/g,
+      "$1 echo $3",
+    )
+    .split(/\s*(?:;|&&)\s*echo\s+(['"]?[=:_#-]{3,80}['"]?)\s*(?:;|&&)\s*/)
   if (pieces.length > 15) return
   let rest = text
   const parts = []
@@ -307,8 +318,81 @@ function partition(command: string, text: string) {
   }
   return parts
 }
+const stability =
+  /стабильн|повторить|подряд|прогон.{0,12}раз|flak|stability|repeat|consecutive|re-?run|稳定|重复|连续/i
+export async function revision(cwd?: string) {
+  if (!cwd) return
+  const git = async (...args: string[]) =>
+    (await runGit("git", args, { cwd, timeout: 1500, maxBuffer: 2097152 }))
+      .stdout
+  try {
+    // Unknown inputs invalidate reuse. Do not open untracked files.
+    const [head, status, diff] = await Promise.all([
+      git("rev-parse", "HEAD"),
+      git("status", "--porcelain", "-z", "--untracked-files=normal"),
+      git("diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--"),
+    ])
+    if (status.split("\0").some((s) => s.startsWith("??"))) return
+    return digest(JSON.stringify([head, status, diff]))
+  } catch {
+    return
+  }
+}
+export function runs(now = () => performance.now()) {
+  const active = new Map<
+    string,
+    { key: string; start: number; session: string; repeat: boolean }
+  >()
+  const passed = new Map<string, string>()
+  const advice = new Set<string>()
+  const exempt = new Set<string>()
+  function reset(id: string, request?: string) {
+    for (const [k, v] of passed) if (v === id) passed.delete(k)
+    for (const [k, v] of active) if (v.session === id) active.delete(k)
+    advice.delete(id)
+    if (request === undefined) return
+    exempt.delete(id)
+    if (stability.test(request)) {
+      if (exempt.size >= 128) exempt.delete(exempt.values().next().value!)
+      exempt.add(id)
+    }
+  }
+  function begin(
+    id: string,
+    session: string,
+    command: string,
+    cwd: string,
+    rev?: string,
+  ) {
+    if (!rev || exempt.has(session) || stability.test(command)) return
+    const key = digest(JSON.stringify([session, cwd, command, rev]))
+    if (active.size >= 128) active.delete(active.keys().next().value!)
+    active.set(id, { key, start: now(), session, repeat: passed.has(key) })
+  }
+  function finish(id: string, success: boolean) {
+    const run = active.get(id)
+    active.delete(id)
+    if (!run) return 0
+    const ms = Math.round(now() - run.start)
+    passed.delete(run.key)
+    if (success && ms >= 30000) {
+      if (passed.size >= 128) passed.delete(passed.keys().next().value!)
+      passed.set(run.key, run.session)
+      if (advice.size >= 128) advice.delete(advice.values().next().value!)
+      advice.add(run.session)
+    }
+    return run.repeat && ms >= 30000 ? ms : 0
+  }
+  return { begin, finish, reset, take: (id: string) => advice.delete(id) }
+}
+
 function counters() {
   return {
+    rangeSaved: 0,
+    logSaved: 0,
+    generalSaved: 0,
+    repeatMs: 0,
+    longRepeats: 0,
     calls: 0,
     originalChars: 0,
     returnedChars: 0,
@@ -391,13 +475,33 @@ export function planMatch(
   e: Pick<ToolEvent, "tool" | "input">,
 ): Match {
   const cmd = e.input?.command ?? ""
+  const probe = [cmd, e.input?.path, e.input?.filePath, e.input?.pattern]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+  if (
+    /openapi|swagger/i.test(plan) &&
+    /openapi|swagger|api[-.].*ya?ml/.test(probe)
+  )
+    return "aligned"
+  if (
+    /процесс|process|\bpid\b/i.test(plan) &&
+    /^(?:ps|pgrep|jobs)\b/.test(cmd.trim())
+  )
+    return "aligned"
+  if (
+    /docker|контейнер/i.test(plan) &&
+    /^docker (?:compose )?(?:ps|inspect|logs|build)\b/.test(cmd.trim())
+  )
+    return "aligned"
   const target = plan.match(
-    /[\w./-]+\.(?:rs|tsx?|jsx?|mjs|py|sql|md|go|toml|json)\b/i,
+    /[\w./-]+\.(?:rs|tsx?|jsx?|mjs|py|sql|md|go|toml|json|ya?ml)\b/i,
   )?.[0]
   const actual = e.input?.path ?? e.input?.filePath ?? cmd
   const task = plan.match(
     /\b(?:cargo (?:test|check|clippy|build)|npm (?:test|run [\w:-]+)|git (?:commit|push|add)|node [\w./-]+\.mjs)\b/i,
   )?.[0]
+  if (!task && target && probe.includes(target.toLowerCase())) return "aligned"
   if (task)
     return e.tool === "shell" && cmd.includes(task) ? "aligned" : "diverged"
   if (target && actual) return actual.includes(target) ? "aligned" : "diverged"
@@ -428,7 +532,10 @@ function memory(directory?: string) {
       try {
         const obj = JSON.parse(readFileSync(file, "utf8"))
         for (const k of Object.keys(stats) as (keyof typeof stats)[])
-          if (Number.isSafeInteger(obj.stats?.[k]) && obj.stats[k] >= 0)
+          if (
+            Number.isSafeInteger(obj.stats?.[k]) &&
+            (k.endsWith("Saved") || obj.stats[k] >= 0)
+          )
             stats[k] = obj.stats[k]
         if (obj.v === 1 && Array.isArray(obj.entries)) entries = obj.entries
         if (Array.isArray(obj.tests))
@@ -498,10 +605,15 @@ function memory(directory?: string) {
         const key = fileKey(source.path, e.input?.workdir)
         if (source.tail) {
           const after = logDelta(s.logs, key, body)
-          if (after !== body) s.stats.logDeltas++
+          if (after !== body) {
+            s.stats.logDeltas++
+            s.stats.logSaved += body.length - after.length
+          }
           return after + boundary
         }
-        return filterLines(s, key, body, false, source.start) + boundary
+        const filtered = filterLines(s, key, body, false, source.start)
+        s.stats.rangeSaved += body.length - filtered.length
+        return filtered + boundary
       })
       .join("")
     if (result !== text)
@@ -564,6 +676,7 @@ function memory(directory?: string) {
       text,
       input.limit != null && input.limit <= 80,
     )
+    s.stats.rangeSaved += text.length - after.length
     if (after !== text)
       e.result = {
         ...e.result,
@@ -689,12 +802,12 @@ function memory(directory?: string) {
     }
     const tests = s.tests.length
       ? "\nPrior test output (historical only; recheck after changes): " +
-        s.tests.join("; ")
+        s.tests.slice(-2).join("; ")
       : ""
     return (
       (notes.length
         ? "\nPreviously shown lines (may be stale): " +
-          notes.slice(-5).join("; ")
+          notes.slice(-3).join("; ")
         : "") + tests
     )
   }
@@ -703,10 +816,17 @@ function memory(directory?: string) {
     original: string,
     returned: string,
     match?: Match,
+    general = 0,
+    repeat = 0,
   ) {
     if (!id) return
     const state = get(id),
       stats = state.stats
+    stats.generalSaved += general
+    if (repeat) {
+      stats.longRepeats++
+      stats.repeatMs += repeat
+    }
     stats.calls++
     stats.originalChars += original.length
     stats.returnedChars += returned.length
@@ -1058,7 +1178,7 @@ async function fastCheckpoint(
       }
     }
     const map = [...paths]
-      .slice(-12)
+      .slice(-6)
       .map((x) => x.slice(-100))
       .join(", ")
     const [prefix, tail] = summary.split(/^## Next$/m)
@@ -1082,7 +1202,7 @@ async function fastCheckpoint(
       }
     }
     const handoff =
-      prefix.trimEnd() +
+      shorten(prefix.trimEnd(), 3200) +
       priorFindings(previous, prefix, paths) +
       backlogText() +
       (map
@@ -1190,7 +1310,14 @@ export default Plugin.define({
     const pending = new Map<string, { reads: number; turns: number }>()
     const signal =
       "Resume checkpoint: use the single step under ## Next as a tentative plan, subject to the latest user request and all permissions. Check whether it is already done. If authorized and sufficiently specified, perform it now and verify the result. Avoid restarting the project survey. If essential evidence is missing, use one focused search or read up to 80 lines. Never infer permission to publish, delete, commit or push from a summary."
+    const tests = runs()
     await ctx.session.hook("prompt", (e) => {
+      tests.reset(
+        e.sessionID,
+        JSON.stringify(e.prompt ?? "", (key, val) =>
+          key === "data" || key === "url" ? undefined : val,
+        ),
+      )
       pending.delete(e.sessionID)
       hints.clear(e.sessionID)
       plans.delete(e.sessionID)
@@ -1202,6 +1329,9 @@ export default Plugin.define({
         const p = pending.get(e.sessionID)
         if (!Array.isArray(e.system)) return
         const hint =
+          (tests.take(e.sessionID)
+            ? "A long test just passed. Reuse this result if inputs are unchanged. Repeat for stability, changed environment or explicit requirements. "
+            : "") +
           hints.take(e.sessionID) +
           (mismatches.delete(e.sessionID)
             ? " First tool differs from the checkpoint target. Check the latest request and return to the pending objective if still applicable. Do not repeat completed work."
@@ -1225,6 +1355,26 @@ export default Plugin.define({
     const guard = createGuard()
     const store = memory(ctx.location?.directory)
     const tracked = new Map<string, Set<string>>()
+    await ctx.tool.hook("execute.before", async (raw) => {
+      if (raw.tool !== "shell") return
+      const input = raw.input as ToolInput
+      if (
+        typeof input?.command !== "string" ||
+        (input.workdir != null && typeof input.workdir !== "string")
+      )
+        return
+      const cmd = input.command.trim()
+      if (
+        !/\b(?:cargo test|npm test|node --test|pytest|node [\w./-]*smoke[\w./-]*\.mjs)\b/.test(
+          cmd,
+        ) ||
+        /[|]|&&/.test(cmd.replace(/^\. "\$HOME\/\.cargo\/env" && /, ""))
+      )
+        return
+      if (!ctx.location?.directory) return
+      const cwd = resolve(ctx.location.directory, input.workdir ?? ".")
+      tests.begin(raw.id, raw.sessionID, cmd, cwd, await revision(cwd))
+    })
     await ctx.tool.hook("execute.after", (raw) => {
       const e: ToolEvent = {
         sessionID: raw.sessionID,
@@ -1235,6 +1385,17 @@ export default Plugin.define({
       }
       try {
         const original = textParts(e.result?.content)
+        if (["edit", "write", "patch", "apply_patch"].includes(e.tool))
+          tests.reset(e.sessionID)
+        const cmd = e.input?.command ?? ""
+        const exit = e.result?.metadata?.exit
+        const ok =
+          e.tool === "shell" &&
+          exit === 0 &&
+          ((/^SMOKE .*: OK\s*$/m.test(original) &&
+            /EXIT=0\s*$/.test(original)) ||
+            !!testEvidence(cmd, original, exit)?.includes("REPORTED PASS"))
+        const repeat = tests.finish(raw.id, ok)
         const plan = plans.get(e.sessionID)
         const match = plan ? planMatch(plan, e) : undefined
         plans.delete(e.sessionID)
@@ -1244,7 +1405,9 @@ export default Plugin.define({
           mismatches.add(e.sessionID)
         }
         hints.observe(e)
-        if (!store.handle(e)) guard(e)
+        const handled = store.handle(e)
+        const intermediate = textParts(e.result?.content)
+        if (!handled) guard(e)
         else if (
           e.tool === "shell" &&
           e.input?.command &&
@@ -1266,6 +1429,8 @@ export default Plugin.define({
             original,
             textParts(e.result?.content),
             match,
+            intermediate.length - textParts(e.result?.content).length,
+            repeat,
           )
       } catch {
         console.warn("context-guard: returning original result")
@@ -1321,6 +1486,7 @@ export default Plugin.define({
           .at(-1)
           ?.trim()
         if (next) {
+          if (stability.test(next)) tests.reset(event.sessionID, next)
           if (plans.size >= 32) plans.delete(plans.keys().next().value!)
           plans.set(event.sessionID, next.slice(0, 1200))
         }

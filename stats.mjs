@@ -7,6 +7,11 @@ if (!root)
   )
 const dir = join(root, "qwen-guard-v4")
 const total = {
+  rangeSaved: 0,
+  logSaved: 0,
+  generalSaved: 0,
+  repeatMs: 0,
+  longRepeats: 0,
   calls: 0,
   originalChars: 0,
   returnedChars: 0,
@@ -30,6 +35,8 @@ console.log(
     {
       sessions,
       ...total,
+      unattributedChars:
+        saved - total.rangeSaved - total.logSaved - total.generalSaved,
       netCharsSaved: saved,
       approxTokensSaved: Math.round(saved / 4),
       percent: total.originalChars

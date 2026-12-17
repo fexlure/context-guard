@@ -1,6 +1,6 @@
 ![Context Guard](assets/header.svg)
 
-**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v1.1.0 · Changelog](CHANGELOG.md)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v1.2.0 · Changelog](CHANGELOG.md)
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
@@ -150,3 +150,11 @@ node stats.mjs ~/.qwen-guard/state
 ```
 
 Pass the OpenCode process’s XDG_STATE_HOME directory. Totals cover local sessions since the upgrade. Estimated tokens equal the net reduction in UTF-16 code units divided by four. This does not measure model usage or cost.
+
+## 1.2.0
+
+Recognize process checks, Docker preparation and API searches. Support quoted paths and unique printf separators. Shorten checkpoint notes and retain 2,048 recent tokens in the example configuration. Suggest reuse after successful long tests while allowing all reruns. Track savings per filter and potential repeat time.
+
+Net characters saved by ranges, log overlap and general filtering. Older savings are separate. Repeat time estimates potential overhead for identical tests of at least 30 seconds in the same session, directory and Git state. Unknown revisions, untracked files and recognized stability requests disable tracking. Environment changes may justify reruns.
+
+`rangeSaved` · `logSaved` · `generalSaved` · `unattributedChars` · `longRepeats` · `repeatMs`
