@@ -1,12 +1,12 @@
 ![Context Guard](assets/header.svg)
 
-**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v1.0.0 · Changelog](CHANGELOG.md)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v1.1.0 · Changelog](CHANGELOG.md)
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
 ## Results · before and after
 
-Same recorded tool responses, replayed with filtering off and with **Context Guard**. The unit is characters sent back to the model.
+Same recorded tool responses, replayed with filtering off and with **Context Guard**. The unit is characters sent back to the model. This sample predates 1.1.0.
 
 | Workload | Without Guard | With Guard | Reduction |
 |:--|--:|--:|--:|
@@ -140,3 +140,13 @@ To update the standalone checkout, close the client and run `git -C "$HOME/conte
 ## TypeScript
 
 Development uses strict TypeScript and the OpenCode 2.4.5 plugin types. Edit [the plugin](src/concise-compaction.ts) and [launcher](src/start.mts) in src. Run `npm ci` and `npm test` with Node 24. Commit both generated files with the sources. Running the prebuilt launcher requires no npm install. Manual profiles can set GUARD_PROVIDER_ID to their provider key. Remove Qwen-specific body options from both entries when using a custom generic profile.
+
+## Shared memory and local counters
+
+Read, cat, head and simple sed ranges share a per-session line index. Use Read with an explicit limit of 80 or less to retrieve exact text. The plugin can split cat file; echo ====; tail -25 app.log when the separator is unique. For tail it compares up to 1,000 lines per file in memory and keeps the full output if overlap is ambiguous. Other commands may still use the general output filter. Historical notes live in the chat. First-tool matches are heuristic and advisory.
+
+```sh
+node stats.mjs ~/.qwen-guard/state
+```
+
+Pass the OpenCode process’s XDG_STATE_HOME directory. Totals cover local sessions since the upgrade. Estimated tokens equal the net reduction in UTF-16 code units divided by four. This does not measure model usage or cost.

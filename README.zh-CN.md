@@ -1,12 +1,12 @@
 ![Context Guard](assets/header.svg)
 
-[English](README.md) · [Русский](README.ru.md) · **简体中文** · [插件源码](plugins/concise-compaction.js) · [配置示例](opencode.example.json) · [v1.0.0 · 更新日志](CHANGELOG.md)
+[English](README.md) · [Русский](README.ru.md) · **简体中文** · [插件源码](plugins/concise-compaction.js) · [配置示例](opencode.example.json) · [v1.1.0 · 更新日志](CHANGELOG.md)
 
 Context Guard 是一款独立开发的 OpenCode 插件，适合使用本地部署的通义千问（Qwen）模型进行长时间编程。它会精简重复的文件内容和终端输出，记录模型已经看过的代码行，并在压缩上下文后提醒模型继续执行下一步。
 
 ## 效果对比
 
-我们用同一批已记录的工具返回结果进行回放，比较未启用过滤和启用 **Context Guard** 时发送给模型的字符数。
+我们用同一批已记录的工具返回结果进行回放，比较未启用过滤和启用 **Context Guard** 时发送给模型的字符数。 该测量早于 1.1.0 版本。
 
 | 工作负载 | 未启用 Guard | 启用 Guard | 减少比例 |
 |:--|--:|--:|--:|
@@ -140,3 +140,13 @@ node --test tests/*.test.mjs
 ## TypeScript
 
 [插件](src/concise-compaction.ts)和[启动脚本](src/start.mts)使用严格模式的 TypeScript 和 OpenCode 2.4.5 类型。开发时请在 Node 24 下执行 `npm ci` 和 `npm test`，提交源码及两个生成文件。直接运行预构建脚本无需安装 npm 依赖。手动配置时可以用 GUARD_PROVIDER_ID 指定提供商键名。使用 generic 时，还需从两个模型条目的 body 中移除 Qwen 专用参数。
+
+## 共享记忆与本地统计
+
+Read、cat、head 和简单 sed 范围共享会话行索引。需要原文时将 Read 的 limit 显式设为 80 或更小。若分隔符唯一，可分段处理 cat file; echo ====; tail -25 app.log。tail 在内存中按文件比较最多 1,000 行，重叠不明确时保留完整输出。其他命令仍可能使用通用过滤器。历史结论保存在聊天中。首个工具与计划的匹配为启发式提示。
+
+```sh
+node stats.mjs ~/.qwen-guard/state
+```
+
+传入 OpenCode 的 XDG_STATE_HOME 路径。统计汇总更新后的本地会话。节省的 token 按过滤前后 UTF-16 长度差除以四估算，不代表实际用量或费用。
