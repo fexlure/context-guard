@@ -1,0 +1,66 @@
+{
+  "replay": {
+    "rule": "solve({cursor,events}). cursor is the last applied integer revision. Each event is [revision,string]. Ignore revisions <= cursor. Accept out-of-order input. Emit consecutive values starting at cursor+1 only. Equal duplicate values collapse. Stop before the first missing revision or conflicting values for one revision. Return [newCursor,values,reason] with reason 'gap', 'conflict' or 'ok' (nothing left). Earlier gap takes precedence over later conflict. Never mutate input.",
+    "example": [{"cursor":1,"events":[[3,"b"],[2,"a"]]},[3,["a","b"],"ok"]],
+    "cases": [
+      [{"cursor":4,"events":[]},[4,[],"ok"]],
+      [{"cursor":5,"events":[[4,"a"],[4,"b"],[5,"c"]]},[5,[],"ok"]],
+      [{"cursor":1,"events":[[3,"c"],[3,"c"]]},[1,[],"gap"]],
+      [{"cursor":0,"events":[[1,""],[1,""],[2,"x"]]},[2,["","x"],"ok"]],
+      [{"cursor":0,"events":[[2,"a"],[1,"x"],[2,"b"]]},[1,["x"],"conflict"]],
+      [{"cursor":8,"events":[[10,"a"],[9,"x"],[10,"a"]]},[10,["x","a"],"ok"]],
+      [{"cursor":2,"events":[[6,"x"],[6,"y"],[3,"a"]]},[3,["a"],"gap"]],
+      [{"cursor":0,"events":[[1,""],[1,"x"],[2,"c"]]},[0,[],"conflict"]],
+      [{"cursor":0,"events":[[1,"a"],[2,"b"],[1,"x"],[1,"a"]]},[0,[],"conflict"]],
+      [{"cursor":99,"events":[[102,"x"],[100,"z"],[99,"q"]]},[100,["z"],"gap"]]
+    ]
+  },
+  "billing": {
+    "rule": "solve({window:[from,to],sessions}). Sessions are [app,start,end] with integer millisecond timestamps. Clip half-open intervals to the window. Ignore empty or reversed intervals. Bill the union per app, rounding up to whole seconds once per app after summing disjoint intervals. Return [[app,seconds],...] for positive totals in order of first valid clipped interval in input. App names are arbitrary strings. Never mutate input.",
+    "example": [{"window":[0,2000],"sessions":[["a",100,500],["a",300,900]]},[["a",1]]],
+    "cases": [
+      [{"window":[0,0],"sessions":[["a",-1,3]]},[]],
+      [{"window":[0,1000],"sessions":[["x",0,0],["y",9,2],["z",1000,1200]]},[]],
+      [{"window":[0,2000],"sessions":[["a",0,500],["a",1000,1500]]},[["a",1]]],
+      [{"window":[0,2000],"sessions":[["a",1000,1500],["a",-5,501]]},[["a",2]]],
+      [{"window":[0,4000],"sessions":[["b",2000,3000],["a",3,6],["b",0,2400]]},[["b",3],["a",1]]],
+      [{"window":[-500,501],"sessions":[["",-600,600]]},[["",2]]],
+      [{"window":[0,3000],"sessions":[["a",0,2000],["a",100,200],["a",1200,1999]]},[["a",2]]],
+      [{"window":[0,2000],"sessions":[["2",3,6],["1",0,1200],["__proto__",5,9]]},[["2",1],["1",2],["__proto__",1]]],
+      [{"window":[0,2000],"sessions":[["a",-5,-2],["b",5,6],["a",8,12]]},[["b",1],["a",1]]],
+      [{"window":[0,5000],"sessions":[["z",3000,3500],["z",0,500],["z",1500,2500],["z",1500,2500]]},[["z",2]]]
+    ]
+  },
+  "queue": {
+    "rule": "solve({now,limit,jobs}). Each job is [tenant,id,due,expires,priority]. First occurrence per (tenant,id) wins even if ineligible. Strings are arbitrary. Eligible iff due <= now < expires. Within tenant sort priority descending then due ascending then input order. Visit tenants in first eligible input order, one job each, repeat rounds until limit (nonnegative integer) or exhaustion. Return array of [tenant,id]. Never mutate input.",
+    "example": [{"now":1,"limit":2,"jobs":[["a","x",1,3,1],["a","y",1,2,2]]},[["a","y"],["a","x"]]],
+    "cases": [
+      [{"now":1,"limit":0,"jobs":[["a","x",1,2,3]]},[]],
+      [{"now":1,"limit":3,"jobs":[]},[]],
+      [{"now":3,"limit":5,"jobs":[["a","x",0,3,1],["a","y",3,4,0]]},[["a","y"]]],
+      [{"now":2,"limit":2,"jobs":[["a","x",3,4,4],["a","x",0,5,0]]},[]],
+      [{"now":1,"limit":4,"jobs":[["a","x",0,2,0],["a","y",0,3,3],["b","x",1,3,2]]},[["a","y"],["b","x"],["a","x"]]],
+      [{"now":1,"limit":2,"jobs":[["a:b","c",1,2,1],["a","b:c",1,2,1]]},[["a:b","c"],["a","b:c"]]],
+      [{"now":1,"limit":2,"jobs":[["2","",1,3,1],["1","x",1,3,9],["2","b",0,3,1]]},[["2","b"],["1","x"]]],
+      [{"now":5,"limit":2,"jobs":[["a","x",0,1,1],["b","y",1,9,1],["a","z",4,6,9]]},[["b","y"],["a","z"]]],
+      [{"now":5,"limit":2,"jobs":[["a","x",4,7,0],["a","b",4,6,0],["a","x",0,9,8]]},[["a","x"],["a","b"]]],
+      [{"now":3,"limit":4,"jobs":[["a","1",2,4,2],["b","2",2,4,2],["b","3",1,4,2],["b","4",1,4,2],["b","5",2,4,2]]},[["a","1"],["b","3"],["b","4"],["b","2"]]]
+    ]
+  },
+  "batch": {
+    "rule": "solve({limit,items}). Partition strings in order into greedy maximal nonempty batches. Each batch must fit limit bytes of UTF-8 encoded JSON.stringify(batch), including brackets, commas, escapes and quotes. If a single string cannot fit by itself, report its zero-based index in rejected and skip it without closing an open batch. Return [batches,rejected]. Never mutate input.",
+    "example": [{"limit":9,"items":["a","b","c"]},[[["a","b"],["c"]],[]]],
+    "cases": [
+      [{"limit":2,"items":[]},[[],[]]],
+      [{"limit":3,"items":["","a"]},[[],[0,1]]],
+      [{"limit":4,"items":["",""]},[[[""],[""]],[]]],
+      [{"limit":5,"items":["я","a"]},[[["a"]],[0]]],
+      [{"limit":8,"items":["😀","я"]},[[["😀"],["я"]],[]]],
+      [{"limit":5,"items":["\"","\n","\\","a"]},[[["a"]],[0,1,2]]],
+      [{"limit":9,"items":["x","123456","y"]},[[["x","y"]],[1]]],
+      [{"limit":10,"items":["a","я","b",""]},[[["a","я"],["b",""]],[]]],
+      [{"limit":9,"items":["","\u0000",""]},[[["",""]],[1]]],
+      [{"limit":7,"items":["","","","a"]},[[["",""],[""],["a"]],[]]]
+    ]
+  }
+}

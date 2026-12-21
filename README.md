@@ -4,6 +4,18 @@
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
+## What changes for a developer
+
+| Situation | Without Guard | With Context Guard |
+|:--|:--|:--|
+| The agent reads the same code again | Repeated lines consume context | Guard shortens repeated ranges in unchanged files |
+| A long session needs compaction | The agent relies on the OpenCode summary | Guard carries the next step forward and compares it with the next action |
+| A file write hits the output limit | The developer has to check whether the edit landed | Guard asks the agent to inspect the file and split the edit |
+| A filter masks a test failure | The pipeline can return the last command’s status | Guard flags uncertain evidence and asks for a direct run |
+| The agent wraps up halfway through a task | The developer prompts it to continue | In `guard:auto` mode Guard can check milestones and request another turn |
+
+The model weights stay the same. Guard changes which information reaches the model and how it follows up.
+
 ## Context Guard 2.2.0 · measured results
 
 **58.2% less tool output** on a replay of the same 148 successful calls. Filtering reduced the output from 797,102 to 333,127 UTF-16 code units. The replay used saved results without executing commands or calling the model. The count excludes 7,039 units of Guard hints.
@@ -26,6 +38,16 @@ An independent OpenCode plugin for long coding sessions with local Qwen models. 
 Context grew **66.3% more slowly** in the second sample. The first session focused on investigation and the second on implementation. Workloads and model settings differed. Only the replay isolates output filtering. Growth sums positive changes in input including cache reads, resetting after compaction. The two character counts use different Unicode units.
 
 Guard run · OpenCode 2.4.5 · Qwen4-35B-A3B Heretic Balance · Strata · RTX 3070 8 GiB · 70,144 context · 8,192 output. No truncated answers or premature stops occurred in this short window. Automatic continuation was tested separately.
+
+### Paired coding test
+
+| Metric | Without Guard | Guard 2.2.0 |
+|:--|--:|--:|
+| Hidden checks passed | 60/60 | 55/60 |
+| Fully correct solutions | 6/6 | 5/6 |
+| Generated tokens | 33 305 | 30 184 |
+
+Six pairs across four tasks. One JSON batching error caused all five failures. Guard used 9.4% fewer generated tokens. These short tasks showed no correctness gain and did not trigger compaction. [Benchmark](benchmarks/coding/README.md)
 
 <details>
 <summary>Earlier measurements</summary>
