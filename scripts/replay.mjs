@@ -22,13 +22,13 @@ globalThis.fetch = async () =>
   Response.json({
     choices: [{ finish_reason: "stop", message: { content: mock } }],
   })
-for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
+for (const version of ["off", "1.0.0", "1.2.0", "2.0.2", "candidate"]) {
   const src = (
     version === "candidate"
       ? readFileSync(file, "utf8")
       : execFileSync(
           "git",
-          ["show", (version === "1.2" ? "v1.2.0:" : "d897e6c:") + file],
+          ["show", "v" + (version === "off" ? "1.0.0" : version) + ":" + file],
           { encoding: "utf8" },
         )
   ).replace(
@@ -50,6 +50,8 @@ for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
     wire = [],
     checks = []
   let chars = 0,
+    delivered = 0,
+    hintChars = 0,
     after = 0,
     calls = 0,
     total = 0,
@@ -59,7 +61,12 @@ for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
     previous = []
   for (const row of rows) {
     const msg = { ...JSON.parse(row.data), type: row.type }
+    if (row.type === "user" && !msg.metadata?.source)
+      await h.prompt?.({ sessionID, prompt: msg.text })
     if (row.type === "assistant") {
+      const ev = { sessionID, messages, system: [], agent: "build" }
+      await h.context?.(ev)
+      hintChars += ev.system.reduce((n, x) => n + (x.text?.length || 0), 0)
       msg.content = parts.all(row.id).map((x) => JSON.parse(x.data))
       for (const { name, state, id } of msg.content) {
         if (state.status !== "completed") continue
@@ -88,6 +95,7 @@ for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
           },
           { role: "tool", tool_call_id: id, content: body() },
         )
+        delivered += body().length
         after += body().length
       }
       const copy = wire.map((x) => ({ ...x }))
@@ -134,6 +142,8 @@ for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
     JSON.stringify({
       version,
       chars,
+      delivered,
+      hintChars,
       calls,
       windows,
       total,

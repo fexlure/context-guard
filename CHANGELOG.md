@@ -4,6 +4,12 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.1.0] — 2026-12-21
+
+- Check explicit requests against fresh test evidence. Flag empty suites, simulations and unsupported completion claims.
+- Сверка требований со свежими результатами тестов. Guard отмечает пустые наборы тестов, имитации и неподтверждённые заявления.
+- 将明确需求与最新测试结果对照，标记空测试集、模拟客户端及缺乏依据的完成声明。
+
 ## [2.0.2] — 2026-12-21
 
 - Keep the latest user request in compacted history. Separate requirement IDs from common protocols and version strings.
@@ -97,3 +103,5 @@ Guard распознаёт проверку процессов, подготов
 [2.0.1]: https://github.com/fexlure/context-guard/releases/tag/v2.0.1
 
 [2.0.2]: https://github.com/fexlure/context-guard/releases/tag/v2.0.2
+
+[2.1.0]: https://github.com/fexlure/context-guard/releases/tag/v2.1.0

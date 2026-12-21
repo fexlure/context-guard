@@ -121,6 +121,11 @@ function runner(cmd) {
     if (/<<|[\r\n]/.test(cmd))
         return;
     const match = cmd.match(/(?:^|&&|;)\s*(?:[\w./-]+\/)?(?:python[\d.]*\s+-m\s+)?(go\s+test|cargo\s+test|pytest|node\s+--test|npm\s+test|pnpm\s+test|vitest|jest)\b/);
+    if (!match && /(?:^|&&|;)\s*(?:npx\s+)?playwright\s+test\b/.test(cmd))
+        return "playwright";
+    if (!match &&
+        /(?:^|&&|;)\s*node\s+[^\s;&|]*(?:test|smoke|e2e)[^\s;&|]*\.[cm]?js\b/i.test(cmd))
+        return "script";
     if (match)
         return match[1].replace(/\s+/g, " ");
     if (/(?:^|&&|;)\s*(?:npx\s+|[\w./-]+\/)?tsc\b/.test(cmd))
@@ -188,10 +193,20 @@ function verdict(text, exit, pipeline = false, truncated = false) {
     const skips = count(/\b(\d+) (?:skipped|ignored|xfailed|todo)\b/g) +
         count(/^[ℹ# ]*(?:skipped|todo) (\d+)/gm) +
         count(/^\s*--- SKIP: /gm);
+    const empty = /\[no test files\]|no tests (?:ran|found|collected|to run)|^[#ℹ] tests 0$|collected 0 items|^Tests:\s+0 total/im.test(clean);
+    if ((empty || /^running 0 tests$/m.test(clean)) &&
+        !pass &&
+        !failures &&
+        !pipeline &&
+        !truncated &&
+        (exit === 0 || exit === 5) &&
+        !/^FAIL|panic:|^ERROR|^not ok /m.test(clean))
+        return "NO TESTS (exit " + exit + ")";
     const failed = failures ||
         (exit != null && exit !== 0) ||
         /test result: FAILED|error: could not compile|^not ok |^FAIL(?:\s|$)|^panic:|^ERROR\s/m.test(clean);
-    const partial = skips ||
+    const partial = empty ||
+        skips ||
         /пропущен|пропускаем|\bskipping\b|\btest skipped\b|no tests to run|跳过/i.test(clean);
     const status = failed
         ? "FAIL"
@@ -209,8 +224,14 @@ function verdict(text, exit, pipeline = false, truncated = false) {
         skips +
         " reported skips" +
         (exit == null ? ", exit unknown" : ", exit " + exit) +
-        (pipeline ? ", shell chain" : "") +
+        (pipeline ? ", shell chain or unverified mode" : "") +
         ")");
+}
+function uncertainRun(cmd, name) {
+    return (name === "script" ||
+        /[|;&\n]/.test(cmd.replaceAll("2>&1", "")) ||
+        /(?:^|\s)--(?:list|help|version|dry-run|collect-only|only-changed)(?:\s|$)/.test(cmd) ||
+        (name === "playwright" && /--(?:ui|debug)\b/.test(cmd)));
 }
 export function testEvidence(command, text, exit) {
     const name = runner(command);
@@ -218,9 +239,11 @@ export function testEvidence(command, text, exit) {
         return;
     if (name === "tsc")
         return name + " " + buildResult(text, exit, /[|;&]/.test(command));
-    return (name +
-        " " +
-        verdict(text, exit, /[|;&\n]/.test(command.replaceAll("2>&1", ""))));
+    return name + " " + verdict(text, exit, uncertainRun(command, name));
+}
+// A test title is only a coverage hint, never a proof of behaviour.
+function negativeTitle(body) {
+    return /^(?:\s*--- PASS: |\s*[✔✓]|ok \d+ - |[^\n]{0,240}::test_)[^\n]{0,180}(?:reject|invalid|denied|timeout|missing|negative|offline|ошиб|отказ|неверн|拒绝|无效)/im.test(body);
 }
 function recordJob(jobs, input, body, meta = {}, root, rev) {
     const cmd = input.command ?? "", name = runner(cmd);
@@ -239,7 +262,7 @@ function recordJob(jobs, input, body, meta = {}, root, rev) {
             .slice(-55) +
         " #" +
         key.slice(0, 7);
-    const pipeline = /[|;&\n]/.test(cmd.replaceAll("2>&1", ""));
+    const pipeline = uncertainRun(cmd, name);
     const id = meta.shellID?.match(/^sh_[\w-]{1,90}$/)?.[0];
     const running = meta.status === "running" ||
         (!!id &&
@@ -252,7 +275,15 @@ function recordJob(jobs, input, body, meta = {}, root, rev) {
         (!!id && j.id === id));
     if (previous >= 0)
         jobs.splice(previous, 1);
-    jobs.push({ key, label, id, pipeline, result, revision: rev });
+    jobs.push({
+        key,
+        label,
+        id,
+        pipeline,
+        result,
+        revision: rev,
+        negative: result.startsWith("REPORTED PASS") && negativeTitle(body),
+    });
     if (jobs.length > 24)
         jobs.splice(Math.max(0, jobs.findIndex((j) => j.result !== "PENDING")), 1);
 }
@@ -268,6 +299,9 @@ function finishJobs(jobs, messages) {
             (x.result === "PENDING" || x.result === "STATUS UNKNOWN (restored)"));
         if (j) {
             j.result = (j.label.startsWith("tsc @ ") ? buildResult : verdict)(textParts(m.text ?? m.content), meta.exit, j.pipeline, meta.truncated || meta.state !== "completed");
+            j.negative =
+                j.result.startsWith("REPORTED PASS") &&
+                    negativeTitle(textParts(m.text ?? m.content));
             jobs.splice(jobs.indexOf(j), 1);
             jobs.push(j);
         }
@@ -300,6 +334,68 @@ export function recoverJobs(messages, root) {
             j.result = "STATUS UNKNOWN (restored)";
     return jobs;
 }
+function review(state, jobs) {
+    const current = jobs.filter((j) => state.keys.has(j.key) && !j.stale);
+    const items = state.checklist.map((line, i) => {
+        const paths = line.match(/[\w./-]+\.(?:tsx?|jsx?|py|go|rs|md|sql)\b/g) ?? [];
+        return ("#" +
+            (i + 1) +
+            (paths.length &&
+                paths.every((t) => state.edits.some((p) => matchesTarget(p, t)))
+                ? " edit seen"
+                : " unverified"));
+    });
+    // Only link literal arguments. A green unrelated suite cannot cover every item.
+    for (const job of current) {
+        for (const i of state.targets.get(job.key) ?? []) {
+            if (items[i])
+                items[i] +=
+                    " / " + job.label.split(" @ ")[0] + " " + job.result.split(" (")[0];
+        }
+    }
+    const evidence = current
+        .slice(-6)
+        .map((j) => j.label.split(" @ ")[0] + " " + j.result.split(" (")[0]);
+    return {
+        items: items.map((x) => x.slice(0, 100)),
+        evidence,
+        negativeTitleSeen: current.some((j) => j.negative),
+        omitted: Math.max(0, current.length - 6),
+    };
+}
+function preflight(state, jobs) {
+    if (!state.changed && !state.keys.size)
+        return "";
+    const { items, evidence, negativeTitleSeen, omitted } = review(state, jobs);
+    const key = JSON.stringify([items, evidence, negativeTitleSeen, omitted]);
+    if (state.lastReview === key)
+        return " Report only evidenced requirements. Flag gaps.";
+    state.lastReview = key;
+    return (" Before finishing cite evidence or gaps per request. " +
+        (items.length ? items.join(", ") + ". " : "") +
+        (evidence.join(", ") || "No fresh tests") +
+        (omitted ? " (+older omitted)" : "") +
+        ". Edits/builds ≠ tests. Simulation ≠ browser UI. " +
+        (negativeTitleSeen
+            ? "Check failure-case relevance. "
+            : "Check a safe in-scope failure case or note missing coverage. ") +
+        "Extra scenarios are optional findings.");
+}
+export function claimGaps(answer, evidence) {
+    const gaps = [];
+    answer = answer.replace(/(?:not |не )(?:tested in|провер(?:ил[аи]?|ено) в|all tests passed|все тесты прошли)/giu, "");
+    const pass = evidence.some((x) => x.endsWith("REPORTED PASS"));
+    if (/(?:all tests (?:passed|pass\b)|tests? (?:passed|green)|тесты (?:прошли|зел[её]ные|пройдены)|все проверки пройдены|测试通过)/iu.test(answer)) {
+        if (!pass)
+            gaps.push("no-confirmed-pass");
+        if (evidence.some((x) => /FAIL|NO TESTS|PARTIAL|PENDING|UNKNOWN|UNVERIFIED/.test(x)))
+            gaps.push("incomplete-or-conflicting-results");
+    }
+    if (/(?:tested in (?:a )?(?:browser|chrome)|провер(?:ил[аи]?|ено) в (?:браузере|chrome)|浏览器中测试通过)/iu.test(answer) &&
+        !evidence.includes("playwright REPORTED PASS"))
+        gaps.push("browser-run-unconfirmed");
+    return gaps;
+}
 function jobNotes(jobs) {
     const active = jobs.filter((j) => j.result === "PENDING");
     // Reserve one slot per suite and directory before filling from the newest runs.
@@ -310,7 +406,13 @@ function jobNotes(jobs) {
         if (!bySuite.has(suite))
             bySuite.set(suite, j);
     }
-    const picked = new Set([...new Set([...bySuite.values(), ...complete])].slice(0, 7));
+    const picked = new Set([
+        ...new Set([
+            ...[...bySuite.values()].filter((j) => !j.label.startsWith("script @ ")),
+            ...complete.filter((j) => !j.label.startsWith("script @ ")),
+            ...complete,
+        ]),
+    ].slice(0, 7));
     const latest = jobs.filter((j) => picked.has(j));
     return jobs.length
         ? "\nTest ledger (historical, never transfer counts across suites):\n" +
@@ -1796,6 +1898,9 @@ export default Plugin.define({
                     problem: false,
                     edits: [],
                     requirements: [],
+                    changed: false,
+                    targets: new Map(),
+                    keys: new Set(),
                     checklist: [],
                 });
             }
@@ -1841,12 +1946,8 @@ export default Plugin.define({
                 jobs.at(-1)?.result.startsWith("FAIL"))
                 state.problem = true;
             const active = jobs.some((j) => j.result === "PENDING");
-            if (state.checklist.length && state.edits.length)
-                state.hint +=
-                    " Reconcile each of the " +
-                        state.checklist.length +
-                        " requested checklist items with the changed files and verified results. Explicitly flag omissions.";
             const hint = state.hint +
+                preflight(state, jobs) +
                 (active
                     ? " Test job pending. Do not start a duplicate or poll. Continue independent work and wait for its completion notice before claiming success. "
                     : "") +
@@ -1928,6 +2029,7 @@ export default Plugin.define({
                 const project = scope?.index;
                 if (["write", "edit", "patch", "apply_patch"].includes(e.tool) &&
                     e.status === "completed") {
+                    state.changed ||= !!path || !!e.input;
                     state.last = [];
                     state.hint = "";
                     state.recovery = undefined;
@@ -1982,6 +2084,22 @@ export default Plugin.define({
                 if (e.tool === "shell" && runner(cmd)) {
                     const job = store.sync(e.sessionID, []).at(-1);
                     if (job) {
+                        state.keys.add(job.key);
+                        const args = cmd
+                            .split(/\s+/)
+                            .map((x) => x.replace(/^["']|["']$/g, ""));
+                        const linked = state.checklist.flatMap((item, i) => {
+                            const paths = item.match(/[\w./-]+\.(?:tsx?|jsx?|py|go|rs|md|sql)\b/g) ?? [];
+                            return paths.some((p) => args.some((arg) => matchesTarget(arg, p)))
+                                ? [i]
+                                : [];
+                        });
+                        state.targets.set(job.key, linked);
+                        if (state.keys.size > 48) {
+                            const oldest = state.keys.values().next().value;
+                            state.keys.delete(oldest);
+                            state.targets.delete(oldest);
+                        }
                         state.problem = job.result.startsWith("FAIL");
                         if (state.problem)
                             state.hint +=
@@ -2065,6 +2183,46 @@ export default Plugin.define({
             }
             pending.set(event.sessionID, { turns: 0, reads: 0 });
         }, { providerID });
+        // Read-only postflight. No synthetic turns, no raw command or answer stored.
+        await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
+            const state = flows.get(sessionID);
+            const home = process.env.XDG_STATE_HOME;
+            if (!home ||
+                !state ||
+                (!state.changed &&
+                    !state.keys.size &&
+                    !state.checklist.length &&
+                    !/тест|проверь|\btest|verify|测试/iu.test(state.query)) ||
+                background.length)
+                return;
+            try {
+                const result = await ctx.session.context({ sessionID });
+                const messages = Array.isArray(result)
+                    ? result
+                    : result.data;
+                const last = messages.at(-1);
+                if (!last || (last.type ?? last.role) !== "assistant")
+                    return;
+                const report = review(state, store.sync(sessionID, messages));
+                const gaps = claimGaps(textParts(last.content ?? last.text), report.evidence);
+                if (state.changed &&
+                    !report.evidence.some((x) => x.endsWith("REPORTED PASS")))
+                    gaps.push("no-fresh-passing-tests");
+                if (report.omitted)
+                    gaps.push("partial-evidence-window");
+                if (state.changed && !report.negativeTitleSeen)
+                    gaps.push("negative-coverage-unconfirmed");
+                const dir = join(home, "guard-reviews");
+                mkdirSync(dir, { recursive: true, mode: 0o700 });
+                const path = join(dir, digest(sessionID).slice(0, 24) + ".json");
+                const tmp = path + "." + process.pid + ".tmp";
+                writeFileSync(tmp, JSON.stringify({ time: new Date().toISOString(), ...report, gaps }), { mode: 0o600 });
+                renameSync(tmp, path);
+            }
+            catch {
+                /* Review must never hold a session open. */
+            }
+        });
         await ctx.session.hook("http.request", async (event) => {
             if (event.kind !== "compaction" && event.kind !== "primary")
                 return;

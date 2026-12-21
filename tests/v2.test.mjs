@@ -470,3 +470,162 @@ test("an older Guard checklist cannot reintroduce bogus requirement IDs", () => 
   assert.doesNotMatch(prompt, /SHA256|V24/)
   assert.match(prompt, /Deliver app/)
 })
+
+test("empty, partial and simulated runs cannot verify browser behaviour", () => {
+  assert.match(
+    m.testEvidence("go test ./...", "? demo [no test files]", 0),
+    /NO TESTS/,
+  )
+  assert.match(m.testEvidence("pytest", "no tests ran", 5), /NO TESTS/)
+  assert.match(
+    m.testEvidence(
+      "go test -v ./...",
+      "--- PASS: A (0s)\n? foo [no test files]",
+      0,
+    ),
+    /PARTIAL/,
+  )
+  assert.match(
+    m.testEvidence("node e2e-test.mjs", "PASS: 2 clients", 0),
+    /script.*UNVERIFIED/,
+  )
+  assert.match(
+    m.testEvidence("npx playwright test", "2 passed (1s)", 0),
+    /playwright.*REPORTED PASS/,
+  )
+  assert.match(
+    m.testEvidence("npx playwright test --list", "2 passed", 0),
+    /UNVERIFIED/,
+  )
+  assert.match(
+    m.testEvidence("npm test", "Tests: 2 failed, 4 passed", 0),
+    /FAIL/,
+  )
+})
+test("review separates requirements from recommendations and rejects unsupported claims", async (t) => {
+  const h = await setup(temp(t))
+  const messages = [{ type: "user", text: "1. Реализуй a.go\n2. Добавь b.tsx" }]
+  const context = () => {
+    const e = { sessionID, messages, system: [] }
+    h.context(e)
+    return e.system.map((x) => x.text).join()
+  }
+  context()
+  const run = (tool, input, text) =>
+    h["execute.after"]({
+      sessionID,
+      tool,
+      status: "completed",
+      input,
+      result: { metadata: { exit: 0 }, content: [{ type: "text", text }] },
+    })
+  run("write", { path: "a.go" }, "")
+  run("shell", { command: "go test ./..." }, "? demo [no test files]")
+  run("shell", { command: "node e2e-test.mjs" }, "PASS: simulated")
+  const s = context()
+  assert.match(s, /#1 edit seen/)
+  assert.match(s, /#2 unverified/)
+  assert.match(s, /optional/)
+  assert.match(s, /NO TESTS/)
+  assert.match(s, /script/)
+  assert.doesNotMatch(s, /Реализуй/)
+  run("shell", { command: "npx playwright test" }, "3 passed")
+  assert.match(context(), /playwright.*REPORTED PASS/)
+  run("edit", { path: "b.tsx" }, "")
+  assert.doesNotMatch(context(), /REPORTED PASS/)
+  h.prompt({ sessionID })
+  assert.equal(context(), "")
+})
+test("postflight flags conflicting claims and keeps private text out of reports", async (t) => {
+  const root = temp(t)
+  const h = {},
+    hook = (k, f) => (h[k] = f)
+  await m.default.setup({
+    location: { directory: root },
+    session: {
+      hook,
+      context: async () => [
+        {
+          type: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "Тесты прошли. Проверил в браузере. PRIVATE",
+            },
+          ],
+        },
+      ],
+    },
+    tool: { hook },
+  })
+  h["execute.after"]({
+    sessionID,
+    tool: "shell",
+    status: "completed",
+    input: { command: "pytest" },
+    result: {
+      metadata: { exit: 1 },
+      content: [{ type: "text", text: "1 failed PRIVATE" }],
+    },
+  })
+  await h["experimental.idle"]({ sessionID, background: [] })
+  const dir = join(root, "guard-reviews"),
+    raw = readFileSync(join(dir, readdirSync(dir)[0]), "utf8")
+  assert.doesNotMatch(raw, /PRIVATE/)
+  assert.deepEqual(JSON.parse(raw).gaps, [
+    "no-confirmed-pass",
+    "incomplete-or-conflicting-results",
+    "browser-run-unconfirmed",
+  ])
+  assert.deepEqual(
+    m.claimGaps("Не все тесты прошли. Не проверял в браузере.", []),
+    [],
+  )
+  assert.deepEqual(
+    m.claimGaps("All tests passed", ["pytest REPORTED PASS"]),
+    [],
+  )
+})
+test("negative test names count only on a fresh passing run", () => {
+  const jobs = m.recoverJobs([
+    {
+      type: "assistant",
+      content: [
+        {
+          name: "shell",
+          type: "tool",
+          state: {
+            status: "completed",
+            input: { command: "go test -v" },
+            metadata: { exit: 0 },
+            content: "--- PASS: TestInvalidName (0.01s)",
+          },
+        },
+      ],
+    },
+  ])
+  assert.equal(jobs[0].negative, true)
+})
+test("an explicit test target links only its own checklist item", async (t) => {
+  const h = await setup(temp(t))
+  const ev = {
+    sessionID,
+    system: [],
+    messages: [{ type: "user", text: "- Check alpha.py\n- Check beta.py" }],
+  }
+  h.context(ev)
+  h["execute.after"]({
+    sessionID,
+    tool: "shell",
+    status: "completed",
+    input: { command: "pytest alpha.py" },
+    result: {
+      metadata: { exit: 0 },
+      content: [{ type: "text", text: "3 passed" }],
+    },
+  })
+  h.context(ev)
+  const text = ev.system.at(-1).text
+  assert.match(text, /#1 unverified \/ pytest REPORTED PASS/)
+  assert.doesNotMatch(text, /#2 unverified \//)
+})
