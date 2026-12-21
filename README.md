@@ -4,6 +4,32 @@
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
+## Context Guard 2.2.0 · measured results
+
+**58.2% less tool output** on a replay of the same 148 successful calls. Filtering reduced the output from 797,102 to 333,127 UTF-16 code units. The replay used saved results without executing commands or calling the model. The count excludes 7,039 units of Guard hints.
+
+### Live OpenCode sessions · 8 minutes each
+
+| Metric | Without Guard | Guard 2.2.0 |
+|:--|--:|--:|
+| Context growth · tokens | 279,798 | 94,233 |
+| Tokens per minute | 34,975 | 11,779 |
+| Tool output · Unicode characters | 797,101 | 214,603 |
+| Compactions | 6 | 3 |
+| Time compacting | 25.7 s | 13.6 s |
+| Mean input after compaction · tokens | 10,419 | 9,580 |
+| Successful file reads | 94 | 52 |
+| Successful shell calls | 35 | 34 |
+| Successful edits / writes | 0 / 0 | 8 / 3 |
+| Tool errors | 2 | 0 |
+
+Context grew **66.3% more slowly** in the second sample. The first session focused on investigation and the second on implementation. Workloads and model settings differed. Only the replay isolates output filtering. Growth sums positive changes in input including cache reads, resetting after compaction. The two character counts use different Unicode units.
+
+Guard run · OpenCode 2.4.5 · Qwen4-35B-A3B Heretic Balance · Strata · RTX 3070 8 GiB · 70,144 context · 8,192 output. No truncated answers or premature stops occurred in this short window. Automatic continuation was tested separately.
+
+<details>
+<summary>Earlier measurements</summary>
+
 ## 2.0.0
 
 2.0 adds branch-local symbol and dependency memory, optional macOS vector search, duplicate result removal, test log filtering, loop hints, a requirements checklist, recovery history and adaptive Qwen reasoning. Broad test commands can run in the background. Explicit parallel inspection requests can select the native subagent.
@@ -64,6 +90,8 @@ The original JavaScript build ran on the Mac, where files and tools stayed local
 Guard checks HEAD and local changes before handoff. It flags repeated plans and filters completed task IDs from committed, unchanged status files. Explicit verification requests take priority. Disable Git checks with `GUARD_GIT=0`.
 
 `WORK_STATE.md` · `TASKS.md` · `TODO.md` · `docs/audit-followup.md` · `frontend/lib/status.ts`
+
+</details>
 
 ## Quick start
 
