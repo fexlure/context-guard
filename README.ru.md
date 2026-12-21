@@ -1,6 +1,6 @@
 ![Context Guard](assets/header.svg)
 
-[English](README.md) · **Русский** · [简体中文](README.zh-CN.md) · [Плагин](plugins/concise-compaction.js) · [Настройки](opencode.example.json) · [v2.0.1 · История изменений](CHANGELOG.md)
+[English](README.md) · **Русский** · [简体中文](README.zh-CN.md) · [Плагин](plugins/concise-compaction.js) · [Настройки](opencode.example.json) · [v2.0.2 · История изменений](CHANGELOG.md)
 
 Независимый плагин для длинных сессий разработки в OpenCode с локальными моделями Qwen. Сокращает повторные выводы файлов и команд, запоминает прочитанные строки и помогает продолжить конкретную задачу после сжатия контекста.
 

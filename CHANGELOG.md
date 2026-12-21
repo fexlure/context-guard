@@ -4,6 +4,12 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.0.2] — 2026-12-21
+
+- Keep the latest user request in compacted history. Separate requirement IDs from common protocols and version strings.
+- Сохраняем последний запрос пользователя при сжатии. Убрали ложные номера задач из названий протоколов и версий.
+- 压缩时保留用户的最新请求，减少将协议名称和版本号误识别为任务编号的情况。
+
 ## [2.0.1] — 2026-12-21
 
 - Recover scoped test evidence from retained messages. Stabilize old WebFetch excerpts and preserve TypeScript diagnostics. Allow explicit per-session folder bindings.
@@ -89,3 +95,5 @@ Guard распознаёт проверку процессов, подготов
 [2.0.0]: https://github.com/fexlure/context-guard/releases/tag/v2.0.0
 
 [2.0.1]: https://github.com/fexlure/context-guard/releases/tag/v2.0.1
+
+[2.0.2]: https://github.com/fexlure/context-guard/releases/tag/v2.0.2

@@ -410,3 +410,63 @@ test("path and symbol matches outrank imports", () => {
     ["transport.ts", "router.ts", "app.ts"],
   )
 })
+test("protocols and versions are not requirements", () => {
+  const noise =
+    "X25519 CMV1 PBKDF2 6.1 SHA256 SHA-256 ES2022 V24 V1 PKCS8 HKDFSHA256 N-1"
+  assert.deepEqual(m.requirementIds(noise), [])
+  assert.deepEqual(
+    m.requirementIds("Задача A3 и FR-08, TASK-7, NFR-02, SHA-256, V24"),
+    ["A3", "FR-08", "TASK-7", "NFR-02"],
+  )
+})
+test("preserve latest deliverable across compactions and replace it on a new request", async (t) => {
+  temp(t)
+  const h = await setup()
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: "## Goal\nTest\n## State\nDraft\n## Next\nCheck SDK",
+          },
+        },
+      ],
+    }),
+  )
+  async function compact(messages) {
+    const e = { sessionID, model: { providerID: "qwen-local" }, messages }
+    await h.compaction(e)
+    return e.result.summary
+  }
+  const first = await compact([
+    { type: "user", text: "FR-01" },
+    { type: "user", text: "Сделай мессенджер на Go и React" },
+    {
+      role: "user",
+      metadata: { source: "shell" },
+      content: "X25519 6.1 FR-99",
+    },
+  ])
+  assert.match(first, /Сделай мессенджер/)
+  assert.doesNotMatch(first, /Requirements to verify|FR-99/)
+  const next = await compact([{ type: "compaction", summary: first }])
+  assert.match(next, /Сделай мессенджер/)
+  const changed = await compact([
+    { type: "compaction", summary: next },
+    { type: "user", text: "Теперь задача A4" },
+  ])
+  assert.match(changed, /Requirements to verify .*A4/)
+  assert.doesNotMatch(changed, /Сделай мессенджер/)
+})
+test("an older Guard checklist cannot reintroduce bogus requirement IDs", () => {
+  const prompt = m.checkpointInput([
+    {
+      type: "compaction",
+      summary:
+        "## Goal\nDeliver app\nRequirements to verify (IDs only, no inferred completion): SHA256, V24\n## Next\nBuild",
+    },
+  ])
+  assert.doesNotMatch(prompt, /SHA256|V24/)
+  assert.match(prompt, /Deliver app/)
+})
