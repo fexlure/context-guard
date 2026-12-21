@@ -13,6 +13,8 @@ const total = {
   repeatMs: 0,
   longRepeats: 0,
   calls: 0,
+  projectedCharsSaved: 0,
+  projectedRequests: 0,
   originalChars: 0,
   returnedChars: 0,
   compound: 0,

@@ -1,8 +1,14 @@
 ![Context Guard](assets/header.svg)
 
-**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v1.2.0 · Changelog](CHANGELOG.md)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v2.0.0 · Changelog](CHANGELOG.md)
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
+
+## 2.0.0
+
+2.0 adds branch-local symbol and dependency memory, optional macOS vector search, duplicate result removal, test log filtering, loop hints, a requirements checklist, recovery history and adaptive Qwen reasoning. Broad test commands can run in the background. Explicit parallel inspection requests can select the native subagent.
+
+[Measurements and controls](docs/V2.md) · Historical benchmarks below predate 2.0.
 
 ## Results · before and after
 
@@ -115,7 +121,7 @@ Skip the binary override if `opencode` is already on PATH. On Windows use the na
 | Shell | Recognizes selected inspection commands such as cat, sed -n, head and grep. Compares blocks of text across calls. Commands still run. Native PowerShell commands are outside this filter. |
 | Output limits | Roughly 6,400 characters for broad reads and 4,200 for recognized shell output, plus notes. The middle of long results may be omitted. Request an exact excerpt before editing. |
 | Handoff | A fast summary records Goal, State and Next. When Next contains several list items, the first stays active. A reminder lasts up to four context preparations and clears on a new prompt or an attempted edit. |
-| Test evidence | The session cache retains up to four test summaries. Visible skips, failures and inconclusive runs are distinguished from reported passes. Silent skips cannot be detected. Retest after changes. |
+| Test evidence | The session cache retains up to 24 test summaries. Visible skips, failures and inconclusive runs are distinguished from reported passes. Silent skips cannot be detected. Retest after changes. |
 
 The file range cache stores hashed paths, line numbers and content hashes in `~/.qwen-guard/state/qwen-guard-v4`. It keeps up to 32 paths and 2,048 lines per path per session. An edit with a known path invalidates that entry. A later read compares the actual text again. The shell cache is temporary. OpenCode's normal chat history can still contain source text.
 

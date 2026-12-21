@@ -4,6 +4,16 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.0.0] — 2026-12-21
+
+2.0 adds branch-local symbol and dependency memory, optional macOS vector search, duplicate result removal, test log filtering, loop hints, a requirements checklist, recovery history and adaptive Qwen reasoning. Broad test commands can run in the background. Explicit parallel inspection requests can select the native subagent.
+
+Версия 2.0 запоминает символы и зависимости по веткам, ищет по смыслу на macOS, сокращает повторные результаты и тестовые логи, замечает циклы, сохраняет требования и историю исправлений, меняет бюджет рассуждений Qwen. Общие тесты могут идти в фоне. Для явного запроса на параллельный анализ Guard может выбрать штатного субагента.
+
+2.0 增加分支级符号和依赖记忆、可选的 macOS 语义检索、重复内容和测试日志压缩、循环提示、需求核对、修复历史以及动态推理预算。常见测试可在后台运行。明确要求并行检查时可选用原生子代理。
+
+[Details](docs/V2.md) · Session storage schema 2 imports v1 line hashes and counters. Unscoped legacy test summaries are discarded. Back up state before switching.
+
 ## [1.2.0] — 2026-12-18
 
 ### English
@@ -69,3 +79,5 @@ Guard распознаёт проверку процессов, подготов
 [1.1.0]: https://github.com/fexlure/context-guard/releases/tag/v1.1.0
 
 [1.2.0]: https://github.com/fexlure/context-guard/releases/tag/v1.2.0
+
+[2.0.0]: https://github.com/fexlure/context-guard/releases/tag/v2.0.0
