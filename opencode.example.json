@@ -35,8 +35,8 @@
           },
           "limit": {
             "context": 70144,
-            "output": 4096,
-            "input": 66048
+            "output": 8192,
+            "input": 61952
           },
           "body": {
             "reasoning_budget_tokens": 1024

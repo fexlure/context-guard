@@ -4,6 +4,13 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.2.0] — 2026-12-21
+
+- Opt in to bounded continuation with a prompt starting with `guard:auto M0-M6`. Guard checks milestone rows, catches unfinished tool calls and requests direct project checks. Add `guard:acceptance` only for the full acceptance matrix. A new prompt requires fresh opt-in.
+- Для ограниченного автопродолжения начните запрос с `guard:auto M0-M6`. Guard сверяет этапы, распознаёт оборванные вызовы и просит запустить проверки отдельно. Добавьте `guard:acceptance` только для всей матрицы приёмки. Новый запрос требует повторного включения.
+- 以 `guard:auto M0-M6` 开始请求可启用有限自动续跑。Guard 核对阶段、识别中断的工具调用并要求单独执行项目检查。仅在需要完整验收矩阵时添加 `guard:acceptance`。新请求需重新启用。
+- Set the example primary output ceiling to 8,192. Adjust thinking after incomplete inputs, match multiple plan targets and retain evidence across status-only edits.
+
 ## [2.1.0] — 2026-12-21
 
 - Check explicit requests against fresh test evidence. Flag empty suites, simulations and unsupported completion claims.
@@ -105,3 +112,5 @@ Guard распознаёт проверку процессов, подготов
 [2.0.2]: https://github.com/fexlure/context-guard/releases/tag/v2.0.2
 
 [2.1.0]: https://github.com/fexlure/context-guard/releases/tag/v2.1.0
+
+[2.2.0]: https://github.com/fexlure/context-guard/releases/tag/v2.2.0

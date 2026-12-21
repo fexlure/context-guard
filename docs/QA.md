@@ -1,6 +1,6 @@
 # Completion review
 
-Guard sends the model a short reminder before generation and writes one local report per session on idle after tracked work. It never schedules a second agent, executes extra commands or forces retries. Existing delegation settings remain independent.
+Guard sends the model a short reminder before generation and writes one local report per session on idle after tracked work. By default the review is advisory. Explicit [auto mode](AUTORUN.md) can request bounded follow-ups in the same session. Existing delegation settings remain independent.
 
 - Only explicit requests define scope. Up to eight bullet or numbered items get separate markers. An exact filename match against the last eight edits or a test command argument is a link for review. It does not certify behaviour.
 - The report lists up to six recent checks in this prompt. A tracked edit invalidates earlier evidence. Shell writes and arbitrary custom runners can escape detection.

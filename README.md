@@ -1,6 +1,6 @@
 ![Context Guard](assets/header.svg)
 
-**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v2.1.0 · Changelog](CHANGELOG.md)
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Plugin](plugins/concise-compaction.js) · [Configuration](opencode.example.json) · [v2.2.0 · Changelog](CHANGELOG.md)
 
 An independent OpenCode plugin for long coding sessions with local Qwen models. It shortens repeated file and shell output, tracks which lines the model has seen and carries one concrete next step across context compaction.
 
@@ -164,6 +164,10 @@ Recognize process checks, Docker preparation and API searches. Support quoted pa
 Net characters saved by ranges, log overlap and general filtering. Older savings are separate. Repeat time estimates potential overhead for identical tests of at least 30 seconds in the same session, directory and Git state. Unknown revisions, untracked files and recognized stability requests disable tracking. Environment changes may justify reruns.
 
 `rangeSaved` · `logSaved` · `generalSaved` · `unattributedChars` · `longRepeats` · `repeatMs`
+
+### 2.2.0
+
+Opt in to bounded continuation with a prompt starting with `guard:auto M0-M6`. Guard checks milestone rows, catches unfinished tool calls and requests direct project checks. Add `guard:acceptance` only for the full acceptance matrix. A new prompt requires fresh opt-in. [EN · RU · 中文](docs/AUTORUN.md)
 
 ### 2.1.0
 

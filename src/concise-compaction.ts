@@ -349,7 +349,7 @@ export function testEvidence(command: string, text: string, exit?: number) {
 }
 // A test title is only a coverage hint, never a proof of behaviour.
 function negativeTitle(body: string) {
-  return /^(?:\s*--- PASS: |\s*[✔✓]|ok \d+ - |[^\n]{0,240}::test_)[^\n]{0,180}(?:reject|invalid|denied|timeout|missing|negative|offline|ошиб|отказ|неверн|拒绝|无效)/im.test(
+  return /^(?:test |\s*--- PASS: |\s*[✔✓]|ok \d+ - |[^\n]{0,240}::test_)[^\n]{0,180}(?:reject|invalid|denied|timeout|missing|negative|offline|ошиб|отказ|неверн|拒绝|无效)/im.test(
     body,
   )
 }
@@ -469,7 +469,12 @@ export function recoverJobs(messages: ChatMessage[], root?: string) {
         )
           recordJob(jobs, input, textParts(content), metadata, root)
         else if (["edit", "write", "patch", "apply_patch"].includes(p.name))
-          for (const j of jobs) j.stale = true
+          if (
+            !/(?:^|[\\/])(?:WORK_STATE|ACCEPTANCE)\.md$/i.test(
+              input?.path ?? input?.filePath ?? "",
+            )
+          )
+            for (const j of jobs) j.stale = true
       }
     }
     if (m.metadata?.source === "shell") finishJobs(jobs, [m])
@@ -953,17 +958,37 @@ export function planMatch(
     /^docker (?:compose )?(?:ps|inspect|logs|build)\b/.test(cmd.trim())
   )
     return "aligned"
-  const target = plan.match(
-    /[\w./-]+\.(?:rs|tsx?|jsx?|mjs|py|sql|md|go|toml|json|ya?ml)\b/i,
-  )?.[0]
-  const actual = e.input?.path ?? e.input?.filePath ?? cmd
-  const task = plan.match(
-    /\b(?:cargo (?:test|check|clippy|build)|npm (?:test|run [\w:-]+)|git (?:commit|push|add)|node [\w./-]+\.mjs)\b/i,
-  )?.[0]
-  if (!task && target && probe.includes(target.toLowerCase())) return "aligned"
-  if (task)
-    return e.tool === "shell" && cmd.includes(task) ? "aligned" : "diverged"
-  if (target && actual) return actual.includes(target) ? "aligned" : "diverged"
+  const paths =
+    plan.match(
+      /[\w./-]+\.(?:rs|tsx?|jsx?|mjs|py|sql|md|go|toml|json|ya?ml)\b/gi,
+    ) ?? []
+  const actions =
+    plan.match(
+      /\b(?:cargo (?:test|check|fmt|clippy|build|bench)|npm (?:test|run [\w:-]+)|git (?:commit|push|add)|node [\w./-]+\.mjs)\b/gi,
+    ) ?? []
+  if (
+    actions.length &&
+    e.tool === "shell" &&
+    actions.some((action) =>
+      cmd
+        .split(/\s*(?:&&|;)\s*/)
+        .some((line) => line === action || line.startsWith(action + " ")),
+    )
+  )
+    return "aligned"
+  if (
+    !actions.length &&
+    paths.some((path) => probe.includes(path.toLowerCase()))
+  )
+    return "aligned"
+  if (
+    !actions.length &&
+    /замер|benchmar|бенчмарк/i.test(plan) &&
+    /cargo bench|bench\/|benchmarks?\./i.test(probe)
+  )
+    return "aligned"
+  if (actions.length) return "diverged"
+  if (paths.length && probe) return "diverged"
   return "unknown"
 }
 
@@ -1107,7 +1132,8 @@ function memory(directory?: string) {
       input = e.input ?? {},
       path = input.path ?? input.filePath
     if (["edit", "write", "patch", "apply_patch"].includes(e.tool)) {
-      for (const j of s.jobs) j.stale = true
+      if (!/(?:^|[\\/])(?:WORK_STATE|ACCEPTANCE)\.md$/i.test(path ?? ""))
+        for (const j of s.jobs) j.stale = true
       s.reads = 0
       s.logs.clear()
       if (path) s.files.delete(fileKey(path, input.workdir))
@@ -2338,6 +2364,166 @@ function inspectionHints() {
   }
 }
 
+// A grant lasts one interactive prompt. No project file can opt the user in.
+type Mission = {
+  goal: string
+  range?: number[]
+  resumes: number
+  previous?: string
+  edits: number
+  checks: Set<string>
+  code: boolean
+  recoveries: number
+  paused?: boolean
+}
+export function mission(query: string): Mission | undefined {
+  if (
+    process.env.GUARD_AUTORUN === "0" ||
+    !/^\s*(?:guard:auto|продолжай без остановок)(?:\s|$)/i.test(query)
+  )
+    return
+  const m = query.match(/\bM(\d{1,2})\s*[-–—…]\s*M?(\d{1,2})\b/i)
+  const range =
+    m && +m[2] >= +m[1]
+      ? Array.from({ length: +m[2] - +m[1] + 1 }, (_, i) => i + +m[1])
+      : undefined
+  return {
+    goal: shorten(query, 2000),
+    range,
+    resumes: 0,
+    edits: 0,
+    checks: new Set(),
+    code: false,
+    recoveries: 0,
+  }
+}
+function localDoc(base: string, file: string) {
+  try {
+    const path = resolve(realpathSync(base), file)
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.size > 512000 || realpathSync(path) !== path)
+      return ""
+    return readFileSync(path, "utf8")
+  } catch {
+    return ""
+  }
+}
+export function progress(base: string, task: Mission) {
+  const work = localDoc(base, "WORK_STATE.md")
+  const matrix =
+    localDoc(base, "docs/ACCEPTANCE.md") || localDoc(base, "ACCEPTANCE.md")
+  const pending: string[] = []
+  const rows = (doc: string) =>
+    doc
+      .split(/\r?\n/)
+      .filter((l) => l.trim().startsWith("|"))
+      .map((l) =>
+        l
+          .trim()
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((x) => x.trim().replaceAll("`", "")),
+      )
+  const stages = rows(work)
+  for (const n of task.range ?? []) {
+    const row = stages.find((r) => r[0] === "M" + n)
+    if (
+      row &&
+      /^(todo|doing|pending|in.progress|open|partial)$/i.test(row.at(-1)!)
+    )
+      pending.push("M" + n)
+  }
+  const acceptance = rows(matrix).filter((r) =>
+    /^(todo|doing|pending|partial|open|failed|implemented|in.progress)$/i.test(
+      r[2],
+    ),
+  )
+  // Never authorize work from a matrix alone. Only enforce an explicit request.
+  if (/guard:acceptance\b/i.test(task.goal) && acceptance.length)
+    pending.push("acceptance=" + acceptance.length)
+  const required = []
+  if (task.code) {
+    const policy =
+      localDoc(base, "AGENTS.md") + "\n" + localDoc(base, "scripts/check.sh")
+    if (/cargo fmt\b/.test(policy)) required.push("cargo fmt --all -- --check")
+    if (/cargo clippy\b/.test(policy))
+      required.push("cargo clippy --workspace --all-targets -- -D warnings")
+    if (/cargo test\b/.test(policy)) required.push("cargo test --workspace")
+    const manifest = localDoc(base, "package.json")
+    if (manifest)
+      try {
+        const scripts = JSON.parse(manifest).scripts
+        for (const key of ["lint", "format:check", "test"])
+          if (scripts?.[key] && policy.includes("npm run " + key))
+            required.push("npm run " + key)
+      } catch {}
+  }
+  const missing = required.filter((cmd) => !task.checks.has(cmd))
+  return { pending, missing, acceptance: acceptance.length }
+}
+function incomplete(m?: ChatMessage) {
+  return (
+    Array.isArray(m?.content) &&
+    m.content.some(
+      (p) =>
+        p.type === "tool" &&
+        p.state?.status === "error" &&
+        p.state.error?.type === "tool.input-incomplete",
+    )
+  )
+}
+export function resumeReason(
+  task: Mission,
+  last: ChatMessage,
+  status: ReturnType<typeof progress>,
+) {
+  const text = textParts(last.content ?? last.text).trim()
+  if (
+    task.paused ||
+    task.resumes >= 12 ||
+    /[?？]\s*$|guard:blocked|\bblocked\b|manual stop|не продолжаю|не буду продолжать|do not continue|permission denied|need (?:your|approval)|жду (?:ответ|подтверж)|нужно (?:ваше|твоё|подтверждение|разрешение)|нет доступа|не могу продолж|заблокирован|остановлен|等待确认/i.test(
+      text,
+    )
+  )
+    return
+  const cut = incomplete(last)
+  const promise =
+    /(?:продолжаю|перехожу к|дальше сделаю|следующий шаг|will continue|continuing|next step|接下来|继续)/i.test(
+      text.slice(-600),
+    ) && !/(?:не продолжаю|не буду продолжать|do not continue)/i.test(text)
+  if (
+    !cut &&
+    (!promise || task.range?.length) &&
+    !status.pending.length &&
+    !status.missing.length
+  )
+    return
+  const key = JSON.stringify([task.edits, status.pending, status.missing, cut])
+  if (key === task.previous || (cut && task.recoveries >= 2)) return
+  task.previous = key
+  task.resumes++
+  if (cut) task.recoveries++
+  return (
+    "Guard checkpoint " +
+    task.resumes +
+    ". Continue only the authorized user goal. Respect interruptions, permissions and newer instructions. " +
+    (cut
+      ? "Tool input was truncated. Check actual files, split into smaller edits. Never replay a side effect blindly. "
+      : "") +
+    (status.pending.length
+      ? "Open within requested scope: " +
+        status.pending.slice(0, 5).join(", ") +
+        ". "
+      : "") +
+    (status.missing.length
+      ? "Before finishing run these checks individually without pipes if allowed: " +
+        status.missing.join(", ") +
+        ". "
+      : "") +
+    "Verify the next unfinished step and act now. If blocked or stale, report GUARD:BLOCKED and why. Never mark items done without evidence."
+  )
+}
+
 export default Plugin.define({
   id: "mac.concise-compaction",
   async setup(ctx) {
@@ -2362,6 +2548,8 @@ export default Plugin.define({
     const flows = new Map<
       string,
       {
+        task?: Mission
+        cut?: boolean
         query: string
         last: string[]
         hint: string
@@ -2397,6 +2585,8 @@ export default Plugin.define({
     }
     await ctx.session.hook("prompt", (e) => {
       flows.delete(e.sessionID)
+      const task = mission(e.prompt?.text ?? "")
+      if (task) flow(e.sessionID).task = task
       tests.reset(
         e.sessionID,
         JSON.stringify(e.prompt ?? "", (key, val) =>
@@ -2416,12 +2606,25 @@ export default Plugin.define({
         const state = flow(e.sessionID)
         const messages = (e.messages ?? []) as ChatMessage[]
         const jobs = store.sync(e.sessionID, messages)
+        const task = state.task
+        const recent = messages.findLast(
+          (m) => (m.role ?? m.type) === "assistant",
+        )
+        state.cut = incomplete(recent)
+        if (state.cut)
+          state.hint =
+            " Tool input exceeded the output limit. Verify actual state, split the unfinished operation into smaller complete edits and test. Do not retry side effects blindly. "
+        if (task && e.agent !== "build") task.paused = true
+        if (task && !task.paused) {
+          state.hint +=
+            " Guard auto is active. Continue the authorized scope until verified, without stopping at checkpoints. Use GUARD:BLOCKED for missing permission, dependencies or necessary clarification. Run required test, format and lint checks separately without pipes. "
+        }
         const user = messages.findLast(
           (m) => (m.role ?? m.type) === "user" && !m.metadata?.source,
         )
         const query = textParts(user?.content ?? user?.text)
         if (query && !state.query) {
-          state.query = query.slice(0, 4000)
+          state.query = task?.goal ?? query.slice(0, 4000)
           state.requirements = requirementIds(query).slice(0, 8)
           state.checklist = query
             .split(/\n/)
@@ -2516,6 +2719,7 @@ export default Plugin.define({
       if (
         process.env.GUARD_BACKGROUND !== "0" &&
         opts.background === undefined &&
+        !flow(raw.sessionID).task &&
         opts.timeout === undefined &&
         raw.agent === "build" &&
         /^(go test (?:-v )?\.\/\.\.\.|cargo test --workspace|(?:python[\d.]* -m )?pytest(?: -q)?|node --test|npm test)$/.test(
@@ -2548,6 +2752,14 @@ export default Plugin.define({
           ["write", "edit", "patch", "apply_patch"].includes(e.tool) &&
           e.status === "completed"
         ) {
+          if (
+            state.task &&
+            (!path || !/(?:^|[\\/])(?:WORK_STATE|ACCEPTANCE)\.md$/i.test(path))
+          ) {
+            state.task.code = true
+            state.task.edits++
+            state.task.checks.clear()
+          }
           state.changed ||= !!path || !!e.input
           state.last = []
           state.hint = ""
@@ -2592,6 +2804,42 @@ export default Plugin.define({
           ((/^SMOKE .*: OK\s*$/m.test(original) &&
             /EXIT=0\s*$/.test(original)) ||
             !!testEvidence(cmd, original, exit)?.includes("REPORTED PASS"))
+        if (
+          e.tool === "shell" &&
+          runner(cmd) &&
+          uncertainRun(cmd, runner(cmd)!)
+        )
+          state.hint +=
+            " Filtered or chained test output cannot prove success. Run the suite as a standalone command without a pipeline."
+        if (
+          state.task &&
+          e.tool === "shell" &&
+          /^(?:cargo (?:clippy|fmt|test)|npm run (?:lint|test|format:check))\b/.test(
+            cmd.trim(),
+          )
+        ) {
+          const line = cmd.trim().replace(/\s+/g, " ")
+          const test = /^(cargo test --workspace|npm run test)$/.test(line)
+          const trusted =
+            !/[\r\n]/.test(cmd.trim()) &&
+            !/\b(?:FAIL|FAILED|error:|panic:)/m.test(original) &&
+            e.status === "completed" &&
+            exit === 0 &&
+            !e.result?.metadata?.truncated &&
+            e.result?.metadata?.status !== "running" &&
+            resolve(root ?? ".", e.input?.workdir ?? ".") ===
+              resolve(scope?.base ?? ".")
+          if (
+            trusted &&
+            (test
+              ? line === "npm run test"
+                ? verdict(original, exit).startsWith("REPORTED PASS")
+                : ok
+              : true)
+          )
+            state.task.checks.add(line)
+          else state.task.checks.delete(line)
+        }
         const repeat = tests.finish(raw.id, ok)
         const plan = plans.get(e.sessionID)
         const match = plan ? planMatch(plan, e) : undefined
@@ -2723,7 +2971,7 @@ export default Plugin.define({
       },
       { providerID },
     )
-    // Read-only postflight. No synthetic turns, no raw command or answer stored.
+    // The host skips idle on interruption. Only a fresh explicit grant can resume.
     await ctx.session.hook(
       "experimental.idle",
       async ({ sessionID, background }) => {
@@ -2732,7 +2980,8 @@ export default Plugin.define({
         if (
           !home ||
           !state ||
-          (!state.changed &&
+          (!state.task &&
+            !state.changed &&
             !state.keys.size &&
             !state.checklist.length &&
             !/тест|проверь|\btest|verify|测试/iu.test(state.query)) ||
@@ -2745,7 +2994,12 @@ export default Plugin.define({
             ? result
             : (result as { data: ChatMessage[] }).data
           const last = messages.at(-1)
-          if (!last || (last.type ?? last.role) !== "assistant") return
+          if (
+            !last ||
+            (last.type ?? last.role) !== "assistant" ||
+            flows.get(sessionID) !== state
+          )
+            return
           const report = review(state, store.sync(sessionID, messages))
           const gaps = claimGaps(
             textParts(last.content ?? last.text),
@@ -2759,18 +3013,41 @@ export default Plugin.define({
           if (report.omitted) gaps.push("partial-evidence-window")
           if (state.changed && !report.negativeTitleSeen)
             gaps.push("negative-coverage-unconfirmed")
+          const task = state.task
+          const base = task && projectFor(sessionID)?.base
+          const status = task && base ? progress(base, task) : undefined
+          const reason =
+            task && status ? resumeReason(task, last, status) : undefined
           const dir = join(home, "guard-reviews")
           mkdirSync(dir, { recursive: true, mode: 0o700 })
           const path = join(dir, digest(sessionID).slice(0, 24) + ".json")
           const tmp = path + "." + process.pid + ".tmp"
           writeFileSync(
             tmp,
-            JSON.stringify({ time: new Date().toISOString(), ...report, gaps }),
+            JSON.stringify({
+              time: new Date().toISOString(),
+              ...report,
+              gaps,
+              ...(task && {
+                status,
+                resumes: task.resumes,
+                requestedResume: !!reason,
+              }),
+            }),
             { mode: 0o600 },
           )
           renameSync(tmp, path)
+          if (reason && task && flows.get(sessionID) === state)
+            await ctx.session.synthetic({
+              sessionID,
+              text: reason,
+              description: "Context Guard",
+              metadata: { source: "context-guard" },
+              resume: true,
+            })
+          else if (task) task.paused = true
         } catch {
-          /* Review must never hold a session open. */
+          /* Fail closed on missing context or state. */
         }
       },
     )
@@ -2832,13 +3109,33 @@ export default Plugin.define({
         }
         const last = payload.messages.findLast((m: Wire) => m.role === "user")
         const query = state.query || textParts(last?.content)
+        const task = state.task
+        if (
+          task &&
+          !task.paused &&
+          last &&
+          typeof last.content === "string" &&
+          !payload.messages.some(
+            (m: Wire) =>
+              m.role === "user" && textParts(m.content).includes(task.goal),
+          )
+        ) {
+          last.content +=
+            "\n[Original goal, subject to later instructions]\n" + task.goal
+          changed++
+        }
         if (
           qwenPreset &&
           process.env.GUARD_THINKING !== "0" &&
           payload.reasoning_budget_tokens === 1024 &&
           query
         ) {
-          const budget = thinking(query, state.problem)
+          const budget = state.cut
+            ? 384
+            : thinking(
+                query,
+                state.problem || (!!state.task?.resumes && !state.task.code),
+              )
           if (budget !== 1024) {
             payload.reasoning_budget_tokens = budget
             changed++
