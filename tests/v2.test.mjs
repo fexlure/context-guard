@@ -629,3 +629,91 @@ test("an explicit test target links only its own checklist item", async (t) => {
   assert.match(text, /#1 unverified \/ pytest REPORTED PASS/)
   assert.doesNotMatch(text, /#2 unverified \//)
 })
+
+test("stale suites collapse to one line, current failures and running jobs survive", () => {
+  const stale = Array.from({ length: 24 }, (_, i) => ({
+    label: "cargo test @ demo #" + i,
+    result: "FAIL (0 passed, 9 failed)",
+    stale: true,
+  }))
+  assert.equal(
+    m.jobNotes(stale),
+    "\nTests: stale after edits. No current result.",
+  )
+  assert.doesNotMatch(
+    m.nextStep("cargo test because 9 failed", stale, ""),
+    /9 failed/,
+  )
+  const active = { label: "go test @ demo #new", result: "PENDING", id: "sh_3" }
+  const fail = {
+    label: "cargo test @ demo #bad",
+    result: "FAIL (0 passed, 2 failed, 0 reported skips)",
+  }
+  const ok = {
+    label: "pytest @ demo #ok",
+    result: "REPORTED PASS (4 passed, 0 failed)",
+  }
+  const note = m.jobNotes([...stale, fail, ok, active])
+  assert.match(note, /PENDING sh_3/)
+  assert.match(note, /FAIL \(0 passed, 2 failed\)/)
+  assert.match(note, /REPORTED PASS/)
+  assert.doesNotMatch(note, /9 failed|inputs may have changed/)
+  assert.equal(note.trim().split("\n").length, 1)
+})
+
+test("three wrapped compactions never turn the last checkpoint into the user goal", async (t) => {
+  temp(t)
+  const h = await setup()
+  const wrap = (summary) => ({
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text:
+          "<conversation-checkpoint>Historical record <summary>" +
+          summary +
+          "</summary><recent-context>tool data</recent-context></conversation-checkpoint>",
+      },
+    ],
+  })
+  let summary =
+    "## Goal\nBoard\n## State\n- M1 closed\nTest ledger (historical):\nOLD_SUITE\nUser checklist (evidence only):\nunverified: - A9\nLatest user request (quoted, verify before acting): Implement FR-08\nPlan fingerprint OLD_HASH\n## Next\nBuild board"
+  const prompts = []
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    prompts.push(JSON.parse(opts.body).messages[1].content)
+    return Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content:
+              "## Goal\nBoard\n## State\n- M1 closed\n## Next\nBuild board",
+          },
+        },
+      ],
+    })
+  })
+  for (let i = 0; i < 3; i++) {
+    const e = {
+      sessionID,
+      model: { providerID: "qwen-local" },
+      messages: [wrap(summary)],
+    }
+    await h.compaction(e)
+    summary = e.result.summary
+    assert.match(summary, /Implement FR-08/)
+    assert.doesNotMatch(
+      summary,
+      /conversation-checkpoint|User checklist|OLD_SUITE|OLD_HASH|tool data/,
+    )
+  }
+  assert.equal(prompts.length, 3)
+  for (const prompt of prompts) {
+    assert.match(prompt, /Build board/)
+    assert.match(prompt, /Implement FR-08/)
+    assert.doesNotMatch(
+      prompt,
+      /conversation-checkpoint|User checklist|OLD_SUITE|OLD_HASH|tool data/,
+    )
+  }
+})

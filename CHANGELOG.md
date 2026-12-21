@@ -4,6 +4,12 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.2.1] — 2026-12-21
+
+- Keep stale test runs out of handoffs. Preserve current failures and pending jobs. Treat wrapped checkpoints as history, keeping generated lists out of the user request.
+- Устаревшие тесты сводятся к одной строке. Текущие ошибки и фоновые проверки остаются видны. Предыдущее резюме больше не попадает в запрос пользователя.
+- 过期测试记录合并为一行，保留当前失败和后台任务。历史摘要不再被当作用户请求。
+
 ## [2.2.0] — 2026-12-21
 
 - Opt in to bounded continuation with a prompt starting with `guard:auto M0-M6`. Guard checks milestone rows, catches unfinished tool calls and requests direct project checks. Add `guard:acceptance` only for the full acceptance matrix. A new prompt requires fresh opt-in.
@@ -114,3 +120,5 @@ Guard распознаёт проверку процессов, подготов
 [2.1.0]: https://github.com/fexlure/context-guard/releases/tag/v2.1.0
 
 [2.2.0]: https://github.com/fexlure/context-guard/releases/tag/v2.2.0
+
+[2.2.1]: https://github.com/fexlure/context-guard/releases/tag/v2.2.1
