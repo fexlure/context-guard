@@ -22,11 +22,15 @@ globalThis.fetch = async () =>
   Response.json({
     choices: [{ finish_reason: "stop", message: { content: mock } }],
   })
-for (const version of ["off", "1.2", "2"]) {
+for (const version of ["off", "1.2", "2.0.0", "candidate"]) {
   const src = (
-    version === "2"
+    version === "candidate"
       ? readFileSync(file, "utf8")
-      : execFileSync("git", ["show", "v1.2.0:" + file], { encoding: "utf8" })
+      : execFileSync(
+          "git",
+          ["show", (version === "1.2" ? "v1.2.0:" : "d897e6c:") + file],
+          { encoding: "utf8" },
+        )
   ).replace(
     'import { Plugin } from "@opencode/plugin"',
     "const Plugin={define:x=>x}",
@@ -49,7 +53,10 @@ for (const version of ["off", "1.2", "2"]) {
     after = 0,
     calls = 0,
     total = 0,
-    windows = 0
+    windows = 0,
+    rewrites = 0,
+    suffixChars = 0,
+    previous = []
   for (const row of rows) {
     const msg = { ...JSON.parse(row.data), type: row.type }
     if (row.type === "assistant") {
@@ -84,7 +91,18 @@ for (const version of ["off", "1.2", "2"]) {
         after += body().length
       }
       const copy = wire.map((x) => ({ ...x }))
-      total += after - (mod.projectContext?.(copy) ?? 0)
+      total +=
+        after - (version === "off" ? 0 : (mod.projectContext?.(copy) ?? 0))
+      const current = copy
+        .filter((m) => m.role === "tool")
+        .map((m) => m.content)
+      const idx = previous.findIndex((value, i) => value !== current[i])
+      if (idx >= 0) {
+        rewrites++
+        for (let i = idx; i < previous.length; i++)
+          suffixChars += current[i].length
+      }
+      previous = current
       windows++
     }
     if (row.type === "compaction" || row.type === "idle") {
@@ -105,12 +123,24 @@ for (const version of ["off", "1.2", "2"]) {
       })
       if (row.type === "compaction") {
         messages.length = 0
+        previous = []
         wire.length = 0
         after = 0
         if (s) messages.push({ type: "compaction", summary: s })
       }
     } else messages.push(msg)
   }
-  console.log(JSON.stringify({ version, chars, calls, windows, total, checks }))
+  console.log(
+    JSON.stringify({
+      version,
+      chars,
+      calls,
+      windows,
+      total,
+      rewrites,
+      suffixChars,
+      checks,
+    }),
+  )
 }
 db.close()

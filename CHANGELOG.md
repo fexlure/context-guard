@@ -4,6 +4,12 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.0.1] — 2026-12-21
+
+- Recover scoped test evidence from retained messages. Stabilize old WebFetch excerpts and preserve TypeScript diagnostics. Allow explicit per-session folder bindings.
+- Восстановление тестов из оставшейся истории, стабильные выдержки WebFetch, диагностика TypeScript и привязка папки к чату.
+- 从保留的历史中恢复测试记录，稳定网页摘要，保留 TypeScript 诊断并支持为单个会话绑定目录。
+
 ## [2.0.0] — 2026-12-21
 
 2.0 adds branch-local symbol and dependency memory, optional macOS vector search, duplicate result removal, test log filtering, loop hints, a requirements checklist, recovery history and adaptive Qwen reasoning. Broad test commands can run in the background. Explicit parallel inspection requests can select the native subagent.
@@ -81,3 +87,5 @@ Guard распознаёт проверку процессов, подготов
 [1.2.0]: https://github.com/fexlure/context-guard/releases/tag/v1.2.0
 
 [2.0.0]: https://github.com/fexlure/context-guard/releases/tag/v2.0.0
+
+[2.0.1]: https://github.com/fexlure/context-guard/releases/tag/v2.0.1

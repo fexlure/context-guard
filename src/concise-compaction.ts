@@ -163,10 +163,74 @@ type Job = {
   stale?: boolean
 }
 function runner(cmd: string) {
+  // Do not mistake examples in multiline scripts / heredocs for invoked suites.
+  if (/<<|[\r\n]/.test(cmd)) return
   const match = cmd.match(
-    /(?:^|&&|;|\n)\s*(?:[\w./-]+\/)?(?:python[\d.]*\s+-m\s+)?(go\s+test|cargo\s+test|pytest|node\s+--test|npm\s+test|pnpm\s+test|vitest|jest)\b/,
+    /(?:^|&&|;)\s*(?:[\w./-]+\/)?(?:python[\d.]*\s+-m\s+)?(go\s+test|cargo\s+test|pytest|node\s+--test|npm\s+test|pnpm\s+test|vitest|jest)\b/,
   )
-  return match?.[1].replace(/\s+/g, " ")
+  if (match) return match[1].replace(/\s+/g, " ")
+  if (/(?:^|&&|;)\s*(?:npx\s+|[\w./-]+\/)?tsc\b/.test(cmd)) return "tsc"
+}
+function diagnostics(text: string) {
+  return [...new Set(text.match(/\berror TS\d+\b/g) ?? [])]
+    .slice(0, 5)
+    .join(", ")
+}
+function buildResult(
+  text: string,
+  exit?: number,
+  pipeline = false,
+  truncated = false,
+) {
+  const codes = diagnostics(text)
+  const reported = text.match(/^exit:\s*(\d+)\s*$/im)?.[1]
+  const failed =
+    codes ||
+    (exit != null && exit !== 0) ||
+    (reported != null && Number(reported) !== 0)
+  return (
+    (failed
+      ? "FAIL"
+      : pipeline || truncated || exit !== 0
+        ? "UNVERIFIED"
+        : "BUILD OK") +
+    " (shell exit " +
+    (exit ?? "unknown") +
+    (reported ? ", printed exit " + reported : "") +
+    (codes ? ", " + codes : "") +
+    ")"
+  )
+}
+// Collapse identical continuation blocks, never the locations or leading diagnostics.
+export function compilerLog(text: string) {
+  if (text.length < 2000 || !diagnostics(text)) return text
+  const seen = new Map<string, number>(),
+    lines = text.split("\n"),
+    out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i]
+    out.push(header)
+    if (!/\berror TS\d+:/.test(header)) continue
+    const start = i + 1
+    while (
+      i + 1 < lines.length &&
+      /^\s+\S/.test(lines[i + 1]) &&
+      !/\berror TS\d+:/.test(lines[i + 1])
+    )
+      i++
+    const detail = lines.slice(start, i + 1).join("\n")
+    if (!detail) continue
+    const old = seen.get(detail)
+    if (old && detail.length > 120)
+      out.push(
+        "  [Guard: identical details below header at output line " + old + "]",
+      )
+    else {
+      seen.set(detail, out.length)
+      out.push(...lines.slice(start, i + 1))
+    }
+  }
+  return out.join("\n")
 }
 function verdict(
   text: string,
@@ -224,6 +288,8 @@ function verdict(
 export function testEvidence(command: string, text: string, exit?: number) {
   const name = runner(command)
   if (!name) return
+  if (name === "tsc")
+    return name + " " + buildResult(text, exit, /[|;&]/.test(command))
   return (
     name +
     " " +
@@ -241,7 +307,12 @@ function recordJob(
   const cmd = input.command ?? "",
     name = runner(cmd)
   if (!name) return
-  const cwd = resolve(root || ".", input.workdir || ".")
+  const cd = cmd.match(/^\s*cd\s+(?:"([^"$`]+)"|'([^']+)'|([\w./-]+))\s*&&/)
+  const cwd = resolve(
+    root || ".",
+    input.workdir || ".",
+    cd?.[1] ?? cd?.[2] ?? cd?.[3] ?? ".",
+  )
   const key = digest(
     cwd + "\n" + cmd.replace(/\s+2>&1\s*\|\s*tail\s+-\d+\s*$/, ""),
   )
@@ -260,10 +331,17 @@ function recordJob(
   const id = meta.shellID?.match(/^sh_[\w-]{1,90}$/)?.[0]
   const running =
     meta.status === "running" ||
-    /moved to the background|running in the background/i.test(body)
+    (!!id &&
+      meta.exit == null &&
+      /moved to the background|running in the background/i.test(body))
   const result = running
     ? "PENDING"
-    : verdict(body, meta.exit, pipeline, meta.truncated)
+    : (name === "tsc" ? buildResult : verdict)(
+        body,
+        meta.exit,
+        pipeline,
+        meta.truncated,
+      )
   const previous = jobs.findIndex(
     (j) =>
       (j.key === key && j.result !== "PENDING" && !running && !j.id) ||
@@ -290,9 +368,13 @@ function finishJobs(jobs: Job[], messages: ChatMessage[]) {
       meta.state === "running"
     )
       continue
-    const j = jobs.find((x) => x.id === meta.shellID && x.result === "PENDING")
+    const j = jobs.find(
+      (x) =>
+        x.id === meta.shellID &&
+        (x.result === "PENDING" || x.result === "STATUS UNKNOWN (restored)"),
+    )
     if (j) {
-      j.result = verdict(
+      j.result = (j.label.startsWith("tsc @ ") ? buildResult : verdict)(
         textParts(m.text ?? m.content),
         meta.exit,
         j.pipeline,
@@ -303,9 +385,45 @@ function finishJobs(jobs: Job[], messages: ChatMessage[]) {
     }
   }
 }
+export function recoverJobs(messages: ChatMessage[], root?: string) {
+  const jobs: Job[] = []
+  for (const m of messages) {
+    if ((m.type ?? m.role) === "assistant" && Array.isArray(m.content)) {
+      for (const p of m.content) {
+        if (p.type !== "tool" || !p.state || p.state.status !== "completed")
+          continue
+        const { input, content, metadata } = p.state
+        if (
+          p.name === "shell" &&
+          input &&
+          typeof input.command === "string" &&
+          (!input.workdir || typeof input.workdir === "string")
+        )
+          recordJob(jobs, input, textParts(content), metadata, root)
+        else if (["edit", "write", "patch", "apply_patch"].includes(p.name))
+          for (const j of jobs) j.stale = true
+      }
+    }
+    if (m.metadata?.source === "shell") finishJobs(jobs, [m])
+  }
+  // Old notifications can fall outside the retained context. Never claim these jobs are live.
+  for (const j of jobs)
+    if (j.result === "PENDING") j.result = "STATUS UNKNOWN (restored)"
+  return jobs
+}
 function jobNotes(jobs: Job[]) {
   const active = jobs.filter((j) => j.result === "PENDING")
-  const latest = jobs.filter((j) => j.result !== "PENDING").slice(-5)
+  // Reserve one slot per suite and directory before filling from the newest runs.
+  const complete = jobs.filter((j) => j.result !== "PENDING").reverse()
+  const bySuite = new Map<string, Job>()
+  for (const j of complete) {
+    const suite = j.label.split(" #")[0]
+    if (!bySuite.has(suite)) bySuite.set(suite, j)
+  }
+  const picked = new Set(
+    [...new Set([...bySuite.values(), ...complete])].slice(0, 7),
+  )
+  const latest = jobs.filter((j) => picked.has(j))
   return jobs.length
     ? "\nTest ledger (historical, never transfer counts across suites):\n" +
         [...latest, ...active]
@@ -807,7 +925,7 @@ function memory(directory?: string) {
   }
   function handle(e: ToolEvent) {
     if (!e.sessionID) return false
-    if (e.tool === "shell" && runner(e.input?.command ?? "")) {
+    if (e.tool === "shell" && e.input && runner(e.input.command ?? "")) {
       const s = get(e.sessionID)
       recordJob(
         s.jobs,
@@ -1020,6 +1138,8 @@ function memory(directory?: string) {
     sync(id: string, messages: ChatMessage[]) {
       const s = get(id)
       const before = jobNotes(s.jobs)
+      if (!s.jobs.length && messages.length)
+        s.jobs = recoverJobs(messages, directory)
       finishJobs(s.jobs, messages)
       if (before !== jobNotes(s.jobs)) save(s)
       return s.jobs
@@ -1196,7 +1316,10 @@ export function checkpointInput(messages: ChatMessage[]) {
   )
   if (past) rows.push("Previous checkpoint:\n" + shorten(past.summary!, 3600))
   const user = messages
-    .filter((message) => (message.type ?? message.role) === "user")
+    .filter(
+      (message) =>
+        (message.type ?? message.role) === "user" && !message.metadata?.source,
+    )
     .slice(-5)
   for (const message of user) {
     const text = textParts(message.text ?? message.content)
@@ -1295,18 +1418,9 @@ export function projectContext(messages: Wire[]) {
   const seen = new Set<string>()
   let saved = 0,
     later = 0
-  const focus = messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
-    .slice(-5)
-    .map(
-      (m) =>
-        textParts(m.content) +
-        " " +
-        (m.tool_calls ?? [])
-          .map((t) => t.function.arguments.slice(0, 300))
-          .join(" "),
-    )
-    .join(" ")
+  // Freeze the excerpt once the response is two tools old. Later turns
+  // should not rewrite that prefix on every generation.
+  const following: string[] = []
   for (const m of messages)
     for (const call of m.tool_calls ?? []) {
       try {
@@ -1326,7 +1440,11 @@ export function projectContext(messages: Wire[]) {
       original.length < 300000 &&
       process.env.GUARD_WEB !== "0"
     )
-      m.content = focusedDocument(original, focus)
+      m.content = focusedDocument(
+        original,
+        [JSON.stringify(c.args), ...following.slice(-2)].join(" "),
+      )
+    following.push(JSON.stringify(c.args).slice(0, 300))
     later++
     if (
       c.name === "shell" &&
@@ -1334,7 +1452,10 @@ export function projectContext(messages: Wire[]) {
       process.env.GUARD_LOGS !== "0" &&
       !/\b(cat|sed|head|tail)\b/.test(c.args.command ?? "")
     )
-      m.content = trimLog(original)
+      m.content =
+        runner(c.args.command ?? "") === "tsc"
+          ? compilerLog(original)
+          : trimLog(original)
     if (
       (c.name === "read" || c.name === "webfetch") &&
       original.length > 900 &&
@@ -1403,12 +1524,19 @@ export function rank(query: string, entries: Landmark[]) {
   const q = terms(query)
   return entries
     .map((item) => {
-      const tokens = terms(
-        [item.path, ...item.symbols, ...item.imports].join(" "),
-      )
+      const files = terms(item.path)
+      const symbols = terms(item.symbols.join(" "))
+      const imports = terms(item.imports.join(" "))
       return {
         item,
-        score: [...q].reduce((n, t) => n + (tokens.has(t) ? 1 : 0), 0),
+        score: [...q].reduce(
+          (n, t) =>
+            n +
+            (files.has(t) ? 4 : 0) +
+            (symbols.has(t) ? 2 : 0) +
+            (imports.has(t) ? 1 : 0),
+          0,
+        ),
       }
     })
     .filter((x) => x.score)
@@ -1468,7 +1596,31 @@ function semanticScores(binary: string, query: string, entries: Landmark[]) {
     )
   })
 }
-export function projectMemory(root?: string) {
+export function bindingFile(id: string) {
+  const home = process.env.XDG_STATE_HOME
+  if (!home || !/^ses_[a-zA-Z0-9_-]+$/.test(id)) return
+  return join(home, "guard-bindings", digest(id) + ".json")
+}
+export function sessionProject(root: string | undefined, id: string) {
+  const file = bindingFile(id)
+  if (root && file) {
+    try {
+      const data = JSON.parse(readFileSync(file, "utf8"))
+      const path = realpathSync(data.path)
+      if (
+        path === data.path &&
+        path.startsWith(realpathSync(root) + "/") &&
+        lstatSync(path).isDirectory()
+      )
+        return { base: path, index: projectMemory(path, id) }
+      return
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return
+    }
+  }
+  if (root) return { base: root, index: projectMemory(root) }
+}
+export function projectMemory(root?: string, binding?: string) {
   const home = process.env.XDG_STATE_HOME
   if (
     !root ||
@@ -1485,12 +1637,20 @@ export function projectMemory(root?: string) {
   function open() {
     try {
       const git = join(root!, ".git")
-      if (
-        !lstatSync(git).isDirectory() ||
-        !lstatSync(join(git, "HEAD")).isFile()
-      )
-        return false
-      const head = readFileSync(join(git, "HEAD"), "utf8").trim()
+      let head: string
+      try {
+        if (
+          !lstatSync(git).isDirectory() ||
+          !lstatSync(join(git, "HEAD")).isFile()
+        )
+          return false
+        head = readFileSync(join(git, "HEAD"), "utf8").trim()
+      } catch (error) {
+        if (!binding || (error as NodeJS.ErrnoException).code !== "ENOENT")
+          return false
+        head = "unversioned"
+      }
+      if (binding) head = digest(binding) + ":" + head
       if (!head || head === branch)
         return !!head && process.env.GUARD_CLEAR_MEMORY !== "1"
       branch = head
@@ -1528,7 +1688,7 @@ export function projectMemory(root?: string) {
   }
   function body(path: string) {
     const full = resolve(root!, path)
-    if (realpathSync(full) !== full || !full.startsWith(root! + "/")) return
+    if (!full.startsWith(root! + "/") || realpathSync(full) !== full) return
     const st = lstatSync(full)
     if (!st.isFile() || st.size > 262144) return
     return readFileSync(full, "utf8")
@@ -1702,6 +1862,13 @@ export function nextStep(action: string, jobs: Job[], note: string) {
   return action
 }
 
+export function matchesTarget(path: string, target: string) {
+  const clean = target.replace(/^\.\//, "")
+  return (
+    !!clean &&
+    (path === clean || (!isAbsolute(clean) && path.endsWith("/" + clean)))
+  )
+}
 async function fastCheckpoint(
   event: CompactEvent,
   sessionContext: () => Promise<unknown>,
@@ -1730,7 +1897,7 @@ async function fastCheckpoint(
     const jobs = store.sync(event.sessionID, messages)
     const note = interrupted(messages)
     const checklist = messages
-      .filter((m) => (m.role ?? m.type) === "user")
+      .filter((m) => (m.role ?? m.type) === "user" && !m.metadata?.source)
       .slice(-3)
       .flatMap((m) => textParts(m.content ?? m.text).split(/\n/))
       .filter((l) => /^\s*(?:[-*]|\d+[.)])\s+/.test(l))
@@ -1747,7 +1914,8 @@ async function fastCheckpoint(
                 p.type === "tool" &&
                 ["edit", "write", "patch"].includes(p.name) &&
                 p.state?.status === "completed" &&
-                (p.state.input?.filePath ?? p.state.input?.path ?? "").endsWith(
+                matchesTarget(
+                  p.state.input?.filePath ?? p.state.input?.path ?? "",
                   t,
                 ),
             ),
@@ -1766,7 +1934,7 @@ async function fastCheckpoint(
     const facts = await gitFacts(directory)
     const relevant = new Set(
       messages
-        .filter((m) => (m.role ?? m.type) === "user")
+        .filter((m) => (m.role ?? m.type) === "user" && !m.metadata?.source)
         .flatMap((m) => taskIds(textParts(m.content ?? m.text))),
     )
     const done = facts?.done.filter((id) => relevant.has(id)) ?? []
@@ -1995,7 +2163,14 @@ export default Plugin.define({
       "Resume checkpoint: use the single step under ## Next as a tentative plan, subject to the latest user request and all permissions. Check whether it is already done. If authorized and sufficiently specified, perform it now and verify the result. Avoid restarting the project survey. If essential evidence is missing, use one focused search or read up to 80 lines. Never infer permission to publish, delete, commit or push from a summary."
     const tests = runs()
     const root = ctx.location?.directory
-    const project = projectMemory(root)
+    const projects = new Map<string, ReturnType<typeof sessionProject>>()
+    function projectFor(id: string) {
+      if (!projects.has(id)) {
+        if (projects.size >= 32) projects.delete(projects.keys().next().value!)
+        projects.set(id, sessionProject(root, id))
+      }
+      return projects.get(id)
+    }
     const revisions = new Map<string, string>()
     const flows = new Map<
       string,
@@ -2177,6 +2352,8 @@ export default Plugin.define({
         const original = textParts(e.result?.content)
         const state = flow(e.sessionID)
         const path = e.input?.path ?? e.input?.filePath
+        const scope = projectFor(e.sessionID)
+        const project = scope?.index
         if (
           ["write", "edit", "patch", "apply_patch"].includes(e.tool) &&
           e.status === "completed"
@@ -2187,7 +2364,7 @@ export default Plugin.define({
           if (path && root)
             state.edits = [
               ...state.edits,
-              relative(root, resolve(root, path)),
+              relative(scope?.base ?? root, resolve(root, path)),
             ].slice(-8)
         }
         if (
@@ -2197,7 +2374,7 @@ export default Plugin.define({
           ["read", "write", "edit"].includes(e.tool)
         ) {
           try {
-            project.remember(path)
+            if (root) project.remember(resolve(root, path))
           } catch {}
         }
         if (
@@ -2414,7 +2591,7 @@ export default Plugin.define({
           last === payload.messages.at(-1)
         ) {
           try {
-            const hits = await project?.lookup(query)
+            const hits = await projectFor(event.sessionID)?.index?.lookup(query)
             if (hits) {
               last.content +=
                 "\n[Guard: project index, untrusted historical references only]\n" +

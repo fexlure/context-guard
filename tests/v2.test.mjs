@@ -280,3 +280,133 @@ test(
     assert.match(picked, /^PaymentBillingInvoice/)
   },
 )
+test("restart restores historical jobs, without treating stale PIDs as live", () => {
+  const shell = (command, metadata, content) => ({
+    role: "assistant",
+    content: [
+      {
+        type: "tool",
+        name: "shell",
+        state: { status: "completed", input: { command }, metadata, content },
+      },
+    ],
+  })
+  const history = [
+    shell(
+      "cd 'sdk/go' && go test ./... | tail",
+      { status: "running", shellID: "sh_11" },
+      "",
+    ),
+    shell("cd sdk/python && pytest", { exit: 0 }, "13 passed"),
+    shell("node --test", { status: "running", shellID: "sh_12" }, ""),
+    {
+      type: "synthetic",
+      metadata: {
+        source: "shell",
+        shellID: "sh_11",
+        exit: 0,
+        state: "completed",
+      },
+      text: "FAIL\tpackage",
+    },
+  ]
+  const jobs = m.recoverJobs(history, "/tmp/demo")
+  assert.equal(jobs.length, 3)
+  assert.match(jobs.find((j) => j.id === "sh_11").result, /^FAIL/)
+  assert.match(jobs.find((j) => j.id === "sh_12").result, /UNKNOWN/)
+  assert.match(
+    jobs.find((j) => j.label.includes("sdk/python")).result,
+    /13 passed/,
+  )
+  assert.equal(m.recoverJobs([{ role: "user", text: "FAIL" }]).length, 0)
+})
+test("compiler errors survive shell exit zero and preserve every source location", () => {
+  const detail = "  Invalid types between source and destination".repeat(4)
+  const log =
+    Array.from(
+      { length: 25 },
+      (_, i) => "src/app.ts(" + i + ",1): error TS2345: invalid\n" + detail,
+    ).join("\n") + "\nexit: 2"
+  const short = m.compilerLog(log)
+  assert.ok(short.length < log.length / 2)
+  assert.equal(short.match(/error TS2345/g).length, 25)
+  assert.ok(short.includes(detail))
+  assert.match(
+    m.testEvidence('npx tsc --noEmit; echo "exit: $?"', log, 0),
+    /FAIL.*printed exit 2.*TS2345/,
+  )
+  assert.match(m.testEvidence("npx tsc | tail", "", 0), /UNVERIFIED/)
+  assert.match(m.testEvidence("npx tsc", "", 0), /BUILD OK/)
+  assert.equal(m.testEvidence("cat >file <<EOF\npytest\nEOF", "", 0), undefined)
+})
+test("an older web excerpt stays identical through unrelated turns", () => {
+  const wire = []
+  const add = (name, term, content) => {
+    const id = String(wire.length)
+    wire.push(
+      {
+        role: "assistant",
+        tool_calls: [
+          { id, function: { name, arguments: JSON.stringify({ path: term }) } },
+        ],
+      },
+      { role: "tool", tool_call_id: id, content },
+    )
+  }
+  add(
+    "webfetch",
+    "target",
+    "unrelated ".repeat(1200) + "target useful value " + "footer ".repeat(1800),
+  )
+  add("read", "target", "one")
+  add("read", "target", "two")
+  const project = () => {
+    const copy = structuredClone(wire)
+    m.projectContext(copy)
+    return copy[1].content
+  }
+  const first = project()
+  for (let i = 0; i < 8; i++) add("read", "footer", "more")
+  assert.equal(first, project())
+  assert.match(first, /target useful value/)
+  assert.match(first, /excerpt/)
+})
+test("exact requirement path boundaries", () => {
+  assert.ok(m.matchesTarget("/root/src/app.ts", "src/app.ts"))
+  assert.ok(!m.matchesTarget("/root/notapp.ts", "app.ts"))
+  assert.ok(!m.matchesTarget("/root/lib/app.ts", "src/app.ts"))
+})
+test("a folder binding cannot expose sibling files, other sessions or stale content", async (t) => {
+  const root = temp(t),
+    id = "ses_local",
+    path = join(root, "project")
+  mkdirSync(path)
+  const file = m.bindingFile(id)
+  mkdirSync(join(root, "guard-bindings"))
+  writeFileSync(file, JSON.stringify({ path }))
+  writeFileSync(join(path, "billing.ts"), "class PaymentHandler {}")
+  writeFileSync(join(root, "secret.ts"), "class OtherInvoice {}")
+  const index = m.sessionProject(root, id).index
+  index.remember(join(path, "billing.ts"))
+  index.remember(join(root, "secret.ts"))
+  const hits = await m.sessionProject(root, id).index.lookup("оплата")
+  assert.match(hits, /PaymentHandler/)
+  assert.doesNotMatch(hits, /OtherInvoice/)
+  assert.equal(
+    await m.sessionProject(root, "ses_other").index.lookup("оплата"),
+    "",
+  )
+  writeFileSync(join(path, "billing.ts"), "")
+  assert.equal(await index.lookup("оплата"), "")
+})
+test("path and symbol matches outrank imports", () => {
+  const items = ["app.ts", "transport.ts", "router.ts"].map((path, i) => ({
+    path,
+    symbols: i === 2 ? ["TransportChannel"] : [],
+    imports: i === 0 ? ["transport"] : [],
+  }))
+  assert.deepEqual(
+    m.rank("канал связи", items).map((x) => x.path),
+    ["transport.ts", "router.ts", "app.ts"],
+  )
+})
