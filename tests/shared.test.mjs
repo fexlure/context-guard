@@ -111,7 +111,7 @@ test("retain scoped findings and classify first action", () => {
   )
   assert.equal(mod.planMatch("Review changes", { tool: "read" }), "unknown")
 })
-test("first tool divergence produces one advisory without copying the plan", async (t) => {
+test("eight actions off target produces one advisory without copying the plan", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({
       choices: [
@@ -134,11 +134,16 @@ test("first tool divergence produces one advisory without copying the plan", asy
   shell("cat unrelated.rs", body, 0, "plan")
   const e = { sessionID: "plan", system: [] }
   hooks.context(e)
-  assert.match(e.system[0].text, /First tool differs/)
+  assert.doesNotMatch(e.system[0].text, /Recent actions differ/)
+  for (let i = 0; i < 7; i++)
+    shell("cat unrelated" + i + ".rs", body, 0, "plan")
+  e.system = []
+  hooks.context(e)
+  assert.match(e.system[0].text, /Recent actions differ/)
   assert.doesNotMatch(e.system[0].text, /sample/)
   e.system = []
   hooks.context(e)
-  assert.doesNotMatch(e.system[0].text, /First tool differs/)
+  assert.doesNotMatch(e.system[0].text, /Recent actions differ/)
 })
 test("symlink and absolute paths share only unchanged ranges", async (t) => {
   const fs = await import("node:fs")

@@ -4,6 +4,12 @@ Releases follow [Semantic Versioning](https://semver.org/). Git tags use
 `vMAJOR.MINOR.PATCH`. The package version, lockfile and release heading must agree.
 Earlier snapshots were unversioned.
 
+## [2.3.0] — 2026-12-22
+
+- Keep an explicit goal through short follow-ups. Check up to eight actions per plan. Trace requirement IDs to tests, recognize repeated sequences, compact dense logs and measure time and reasoning budgets.
+- Короткое «продолжай» сохраняет активную цель. Guard сверяет план с восемью действиями, связывает требования с тестами, замечает циклы, сокращает логи и измеряет время и бюджеты рассуждений.
+- 简短的「继续」保留当前目标。最多核对八步操作，关联需求与测试，识别循环，压缩日志并统计耗时及推理预算。
+
 ## [2.2.1] — 2026-12-21
 
 - Keep stale test runs out of handoffs. Preserve current failures and pending jobs. Treat wrapped checkpoints as history, keeping generated lists out of the user request.
@@ -122,3 +128,5 @@ Guard распознаёт проверку процессов, подготов
 [2.2.0]: https://github.com/fexlure/context-guard/releases/tag/v2.2.0
 
 [2.2.1]: https://github.com/fexlure/context-guard/releases/tag/v2.2.1
+
+[2.3.0]: https://github.com/fexlure/context-guard/releases/tag/v2.3.0

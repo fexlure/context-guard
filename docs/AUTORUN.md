@@ -1,8 +1,8 @@
-# Context Guard 2.2 · OpenCode 2.4.5
+# Context Guard 2.3 · OpenCode 2.4.5
 
 ## English
 
-Start a Build prompt with `guard:auto M1-M6 Continue implementation and verify each milestone.` Use `guard:acceptance` in the same prompt only when the whole matrix is in scope. Use a short, explicit goal. The plugin retains up to 2,000 characters in memory through compaction. A new prompt or restart needs a new opt-in. Set `GUARD_AUTORUN=0` before launch to disable it.
+Start a Build prompt with `guard:auto M1-M6 Continue implementation and verify each milestone.` Use `guard:acceptance` in the same prompt only when the whole matrix is in scope. Use a short, explicit goal. The plugin retains up to 2,000 characters in memory through compaction. Use [follow-up controls](V23.md) within a session. Restarting requires fresh opt-in. Set `GUARD_AUTORUN=0` before launch to disable it.
 
 The idle hook can request up to 12 follow-ups. It stops on unchanged progress, a recognized blocker (`GUARD:BLOCKED`), a final question or an interruption. It waits during background work. It does not grant tool permissions. It asks for smaller edits after incomplete tool input. It never directly executes the truncated call. A follow-up costs model tokens.
 
@@ -14,13 +14,13 @@ The idle hook can request up to 12 follow-ups. It stops on unchanged progress, a
 guard:auto M1-M6 Продолжай разработку с текущего этапа. Сверяй результаты с планом, запускай проверки отдельно. При реальном препятствии напиши GUARD:BLOCKED и причину.
 ```
 
-Можно начать с «Продолжай без остановок M1–M6». Для полной матрицы добавьте в запрос `guard:acceptance`. Цель хранится в памяти до 2 000 символов и переживает сжатие. После нового запроса или перезапуска включите режим заново. Для отключения задайте `GUARD_AUTORUN=0`.
+Можно начать с «Продолжай без остановок M1–M6». Для полной матрицы добавьте в запрос `guard:acceptance`. Цель хранится в памяти до 2 000 символов и переживает сжатие. В одной сессии используйте [управление задачей](V23.md). После перезапуска включите режим заново. Для отключения задайте `GUARD_AUTORUN=0`.
 
 Лимит составляет 12 продолжений. При повторе без прогресса, распознанном блокере, вопросе в конце ответа или прерывании Guard останавливается. Фоновые задачи ждут завершения. Сохраняются штатные разрешения OpenCode. Оборванную запись Guard просит проверить и разделить на небольшие правки. Каждый новый ход расходует токены.
 
 ## 简体中文
 
-在 Build 模式下输入 `guard:auto M1-M6 继续当前开发，逐项验证。` 仅当整个验收表都在范围内时，才添加 `guard:acceptance`。目标在压缩期间保留在内存中，最多 2,000 个字符。新请求或重启后需要重新启用。设置 `GUARD_AUTORUN=0` 可禁用。
+在 Build 模式下输入 `guard:auto M1-M6 继续当前开发，逐项验证。` 仅当整个验收表都在范围内时，才添加 `guard:acceptance`。目标在压缩期间保留在内存中，最多 2,000 个字符。同一会话可[继续或暂停](V23.md)，重启后需要重新启用。设置 `GUARD_AUTORUN=0` 可禁用。
 
 最多自动继续 12 次。进度不变、遇到明确阻碍（`GUARD:BLOCKED`）、末尾提问或手动中断时停止。后台任务运行时等待。保留 OpenCode 权限。工具输入被截断时，要求模型核实并拆分编辑。每次继续都消耗模型令牌。
 

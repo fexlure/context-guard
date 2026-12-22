@@ -576,6 +576,7 @@ test("postflight flags conflicting claims and keeps private text out of reports"
     "no-confirmed-pass",
     "incomplete-or-conflicting-results",
     "browser-run-unconfirmed",
+    "failing-suite",
   ])
   assert.deepEqual(
     m.claimGaps("Не все тесты прошли. Не проверял в браузере.", []),

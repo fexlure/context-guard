@@ -182,12 +182,17 @@ type Job = {
   revision?: string
   stale?: boolean
   negative?: boolean
+  ids?: string[]
 }
 function runner(cmd: string) {
   // Do not mistake examples in multiline scripts / heredocs for invoked suites.
   if (/<<|[\r\n]/.test(cmd)) return
+  cmd = cmd.replace(
+    /(^|&&|;)\s*(?:(?:env\s+)?(?:[A-Za-z_]\w*=(?:[^\s;&|\x60$"'()<>]+|'[^']*'|"[^"$\x60]*")\s+)+)?(cargo\s+\+[\w.-]+\s+)?/g,
+    (_, sep, toolchain) => sep + (toolchain ? "cargo " : ""),
+  )
   const match = cmd.match(
-    /(?:^|&&|;)\s*(?:[\w./-]+\/)?(?:python[\d.]*\s+-m\s+)?(go\s+test|cargo\s+test|pytest|node\s+--test|npm\s+test|pnpm\s+test|vitest|jest)\b/,
+    /(?:^|&&|;)\s*(?:[\w./-]+\/)?(?:python[\d.]*\s+-m\s+)?(go\s+test|cargo\s+test|pytest|node\s+--test|npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|vitest|jest)\b/,
   )
   if (!match && /(?:^|&&|;)\s*(?:npx\s+)?playwright\s+test\b/.test(cmd))
     return "playwright"
@@ -198,7 +203,8 @@ function runner(cmd: string) {
     )
   )
     return "script"
-  if (match) return match[1].replace(/\s+/g, " ")
+  if (match && !/[:.-]/.test(cmd[match.index! + match[0].length] ?? ""))
+    return match[1].replace(/\s+/g, " ")
   if (/(?:^|&&|;)\s*(?:npx\s+|[\w./-]+\/)?tsc\b/.test(cmd)) return "tsc"
 }
 function diagnostics(text: string) {
@@ -277,7 +283,7 @@ function verdict(
     count(/^\s*--- PASS: \S+ /gm)
   const failures =
     count(/\b(\d+) (?:failed|errors?)\b/g) +
-    count(/^[ℹ# ]*fail (\d+)/gm) +
+    count(/^[ℹ#✖ ]*fail (\d+)/gm) +
     count(/^\s*--- FAIL: /gm)
   const skips =
     count(/\b(\d+) (?:skipped|ignored|xfailed|todo)\b/g) +
@@ -300,7 +306,7 @@ function verdict(
   const failed =
     failures ||
     (exit != null && exit !== 0) ||
-    /test result: FAILED|error: could not compile|^not ok |^FAIL(?:\s|$)|^panic:|^ERROR\s/m.test(
+    /test result: FAILED|error: could not compile|^error\[E\d+\]|^✖ fail [1-9]|^exit(?: code)?:\s*[1-9]|^not ok |^FAIL(?:\s|$)|^panic:|^ERROR\s/m.test(
       clean,
     )
   const partial =
@@ -330,10 +336,28 @@ function verdict(
     ")"
   )
 }
+// A literal directory prefix changes cwd, but preserves the suite's exit.
+function standalone(cmd: string) {
+  return cmd
+    .trim()
+    .replace(/^cd\s+(?:[\w./-]+|'[\w./ -]+'|"[\w./ -]+")\s*&&\s*/, "")
+    .replace(/\s+2>&1(?=\s|$)/g, "")
+}
+export function suitePlan(cmd: string) {
+  if (/[\x60\r\n]|<<|\$\(/.test(cmd)) return []
+  // Never emit raw arguments, shell snippets, secrets or guessed exit codes.
+  const clean = cmd.replace(/'[^']*'|"[^"\\]*"/g, "x")
+  if (/['"\\]/.test(clean)) return []
+  return clean
+    .split(/&&|;|\|\|/)
+    .map((x) => runner(x))
+    .filter((x): x is string => !!x)
+    .slice(0, 6)
+}
 function uncertainRun(cmd: string, name: string) {
   return (
     name === "script" ||
-    /[|;&\n]/.test(cmd.replaceAll("2>&1", "")) ||
+    /[|;&\n\x60$<>]|\\\s*$/.test(standalone(cmd)) ||
     /(?:^|\s)--(?:list|help|version|dry-run|collect-only|only-changed)(?:\s|$)/.test(
       cmd,
     ) ||
@@ -344,7 +368,7 @@ export function testEvidence(command: string, text: string, exit?: number) {
   const name = runner(command)
   if (!name) return
   if (name === "tsc")
-    return name + " " + buildResult(text, exit, /[|;&]/.test(command))
+    return name + " " + buildResult(text, exit, uncertainRun(command, name))
   return name + " " + verdict(text, exit, uncertainRun(command, name))
 }
 // A test title is only a coverage hint, never a proof of behaviour.
@@ -412,6 +436,16 @@ function recordJob(
     pipeline,
     result,
     revision: rev,
+    ids: requirementIds(
+      cmd +
+        "\n" +
+        body
+          .split("\n")
+          .filter((x) =>
+            /^(?:ok \d+ - |test .* \.\.\. ok|[✔✓]|--- PASS: )/.test(x),
+          )
+          .join("\n"),
+    ).slice(0, 16),
     negative: result.startsWith("REPORTED PASS") && negativeTitle(body),
   })
   if (jobs.length > 24)
@@ -524,6 +558,45 @@ function review(state: Review, jobs: Job[]) {
     omitted: Math.max(0, current.length - 6),
   }
 }
+// No string match certifies implementation. Only trace explicit IDs to evidence.
+export function coverage(base: string | undefined, ids: string[], jobs: Job[]) {
+  if (!ids.length) return []
+  const matrix = base
+    ? localDoc(base, "docs/ACCEPTANCE.md") || localDoc(base, "ACCEPTANCE.md")
+    : ""
+  const rows = matrix
+    .split(/\r?\n/)
+    .filter((x) => /^\s*\|/.test(x))
+    .map((x) =>
+      x
+        .split("|")
+        .slice(1)
+        .map((v) => v.trim().replaceAll("\x60", "")),
+    )
+  return ids.slice(0, 8).map((id) => {
+    const row = rows.find(
+      (r) => r[0]?.replace(/^\[([^\]]+)\]\(.*\)$/, "$1").toUpperCase() === id,
+    )
+    const status =
+      /^(verified|done|partial|todo|doing|pending|failed|implemented|open|external)$/i.test(
+        row?.[2] ?? "",
+      )
+        ? row![2].toLowerCase()
+        : "unknown"
+    const artifact = !!row?.[3]?.match(
+      /[\w/-]+\.(?:[cm]?[jt]sx?|rs|go|py|sh|json|log|md)\b/i,
+    )
+    const relevant = jobs.filter((j) => !j.stale && j.ids?.includes(id))
+    const linked = relevant.at(-1)?.result.startsWith("REPORTED PASS") ?? false
+    return {
+      id,
+      status,
+      artifact,
+      linked,
+      review: !linked || !artifact || !["verified", "done"].includes(status),
+    }
+  })
+}
 function preflight(state: Review, jobs: Job[]) {
   if (!state.changed && !state.keys.size) return ""
   const { items, evidence, negativeTitleSeen, omitted } = review(state, jobs)
@@ -610,18 +683,19 @@ export function jobNotes(jobs: Job[]) {
     rows.push("+" + (fresh.length - selected.size) + " other runs")
   return "\nTests: " + rows.join("; ")
 }
-export function trimLog(text: string) {
-  if (text.length < 4200) return text
+export function trimLog(text: string, threshold = 4200) {
+  if (text.length < threshold) return text
+  const dense = threshold < 4200
   const lines = text.split("\n")
   const indices = new Set<number>()
   lines.forEach((s, i) => {
     if (
       i < 3 ||
-      i >= lines.length - 12 ||
+      i >= lines.length - (dense ? 5 : 12) ||
       !/^\s*(?:[✔✓]\s+|ok \d+\b|--- PASS: |test .* \.\.\. ok$|\S+::\S+\s+PASSED\b)/.test(
         s,
       ) ||
-      /\b(error|fail(?:ed|ure)?|panic|timeout|exception|skipped|warning|traceback|assertion|expected|actual|fatal|passed)\b/i.test(
+      /(?:ошибк|сбой|пропущ|предупрежд|失败|异常|\b(error|fail(?:ed|ure)?|panic|timeout|exception|skipped|warning|traceback|assertion|expected|actual|fatal|passed)\b)/i.test(
         s,
       )
     ) {
@@ -850,8 +924,46 @@ export function runs(now = () => performance.now()) {
   return { begin, finish, reset, take: (id: string) => advice.delete(id) }
 }
 
+// Adjacent cycles, including A/B/A/B. Ignore unrelated repeats.
+export function cycle(keys: string[]) {
+  for (let n = 1; n <= 4; n++) {
+    const block = keys.slice(-n)
+    const times = n === 1 ? 3 : 2
+    if (
+      keys.length >= n * times &&
+      keys.slice(-n * times).every((v, i) => v === block[i % n])
+    )
+      return n
+  }
+  return 0
+}
 function counters() {
   return {
+    builds: 0,
+    goalKeeps: 0,
+    goalPauses: 0,
+    resumes: 0,
+    loops: 0,
+    toolMs: 0,
+    timedTools: 0,
+    shellMs: 0,
+    testMs: 0,
+    repeatCandidateMs: 0,
+    testPass: 0,
+    testFail: 0,
+    testPartial: 0,
+    testUnknown: 0,
+    testPending: 0,
+    testEmpty: 0,
+    chainedTests: 0,
+    think384: 0,
+    think1024: 0,
+    think1536: 0,
+    thinkCustom: 0,
+    projectionAttempts: 0,
+    qualityGaps: 0,
+    adrHits: 0,
+    logAttempts: 0,
     rangeSaved: 0,
     logSaved: 0,
     generalSaved: 0,
@@ -994,6 +1106,17 @@ export function planMatch(
   return "unknown"
 }
 
+export function planWindow(plan: string) {
+  let step = 0,
+    mismatch = false
+  return (e: Pick<ToolEvent, "tool" | "input">): Match | undefined => {
+    const match = planMatch(plan, e)
+    step++
+    if (match === "aligned") return match
+    mismatch ||= match === "diverged"
+    if (step >= 8) return mismatch ? "diverged" : "unknown"
+  }
+}
 function memory(directory?: string) {
   const fileKey = (path: string, workdir?: string) => {
     const full = resolve(directory || process.cwd(), workdir || ".", path)
@@ -1094,6 +1217,7 @@ function memory(directory?: string) {
       .map(({ source, text: body, boundary }) => {
         const key = fileKey(source.path, e.input?.workdir)
         if (source.tail) {
+          s.stats.logAttempts++
           const after = logDelta(s.logs, key, body)
           if (after !== body) {
             s.stats.logDeltas++
@@ -1320,12 +1444,17 @@ function memory(directory?: string) {
     handle,
     evidence,
     measure,
+    metric(id: string, key: keyof ReturnType<typeof counters>, amount = 1) {
+      if (id) get(id).stats[key] += amount
+    },
+    flush(id: string) {
+      if (id) save(get(id))
+    },
     projected(id: string, saved: number) {
       if (!id || saved <= 0) return
       const state = get(id)
       state.stats.projectedCharsSaved += saved
       state.stats.projectedRequests++
-      save(state)
     },
     sync(id: string, messages: ChatMessage[]) {
       const s = get(id)
@@ -1640,6 +1769,11 @@ export function projectContext(messages: Wire[]) {
     later = 0
   // Freeze the excerpt once the response is two tools old. Later turns
   // should not rewrite that prefix on every generation.
+  const pressure =
+    messages.reduce(
+      (sum, m) => sum + (typeof m.content === "string" ? m.content.length : 0),
+      0,
+    ) > 64000
   const following: string[] = []
   for (const m of messages)
     for (const call of m.tool_calls ?? []) {
@@ -1656,7 +1790,7 @@ export function projectContext(messages: Wire[]) {
     if (
       c.name === "webfetch" &&
       later >= 2 &&
-      original.length > 18000 &&
+      original.length > (pressure && later >= 4 ? 9000 : 18000) &&
       original.length < 300000 &&
       process.env.GUARD_WEB !== "0"
     )
@@ -1670,15 +1804,20 @@ export function projectContext(messages: Wire[]) {
       c.name === "shell" &&
       runner(c.args.command ?? "") &&
       process.env.GUARD_LOGS !== "0" &&
-      !/\b(cat|sed|head|tail)\b/.test(c.args.command ?? "")
+      !/\b(cat|sed)\b/.test(c.args.command ?? "")
     )
       m.content =
         runner(c.args.command ?? "") === "tsc"
           ? compilerLog(original)
-          : trimLog(original)
+          : trimLog(
+              original,
+              /^(?:[✔✓]|test .* \.\.\. ok$|ok \d+)/m.test(original)
+                ? 1000
+                : 4200,
+            )
     if (
       (c.name === "read" || c.name === "webfetch") &&
-      original.length > 900 &&
+      original.length > (pressure ? 400 : 900) &&
       !/error|failed|denied/i.test(original)
     ) {
       const key = digest(c.name + JSON.stringify(c.args) + original)
@@ -1686,6 +1825,7 @@ export function projectContext(messages: Wire[]) {
         m.content = "[Guard: exact read repeated later. See newer result.]"
       seen.add(key)
     }
+    if (String(m.content).length >= original.length) m.content = original
     saved += original.length - String(m.content).length
   }
   return saved
@@ -1945,6 +2085,9 @@ export function projectMemory(root?: string, binding?: string) {
         symbols.push(
           "ADR" + m[1] + ":" + text.slice(0, m.index).split("\n").length,
         )
+    const adr = path.match(/(?:^|\/)adr\/(?:adr[-_ ]?)?(\d+)[-_.]/i)
+    if (adr && !symbols.some((x) => x.startsWith("ADR")))
+      symbols.unshift("ADR" + adr[1] + ":1")
     entries = [
       ...entries.filter((x) => x.path !== path),
       { path, symbols, imports, version: digest(text) },
@@ -1955,7 +2098,28 @@ export function projectMemory(root?: string, binding?: string) {
     remember,
     async lookup(query: string) {
       if (!open() || process.env.GUARD_CLEAR_MEMORY === "1") return ""
+      // ADRs remain pointers only. Resolve against current files and branch.
       let ranked = rank(query, entries)
+      if (
+        /(?:\badr(?:[- ]?\d+)?\b|architect|архитект|решени|decision|架构)/i.test(
+          query,
+        )
+      ) {
+        const wanted = query.match(/\badr[- ]?(\d+)\b/i)?.[1]
+        const adrs = entries
+          .filter((x) =>
+            x.symbols.some(
+              (s) =>
+                /^ADR\d+:/.test(s) &&
+                (!wanted ||
+                  Number(s.slice(3).split(":")[0]) === Number(wanted)),
+            ),
+          )
+          .reverse()
+        ranked = [
+          ...new Set([...rank(query, adrs), ...adrs.slice(0, 3), ...ranked]),
+        ]
+      }
       const binary = process.env.GUARD_SEARCH_BIN
       if (binary && isAbsolute(binary) && entries.length) {
         const pool = entries.slice(-64)
@@ -2402,7 +2566,7 @@ function inspectionHints() {
   }
 }
 
-// A grant lasts one interactive prompt. No project file can opt the user in.
+// A grant is session-local. No project file can opt the user in.
 type Mission = {
   goal: string
   range?: number[]
@@ -2434,6 +2598,38 @@ export function mission(query: string): Mission | undefined {
     code: false,
     recoveries: 0,
   }
+}
+// A new request cannot silently extend an earlier authorization.
+export function nextMission(old: Mission | undefined, prompt: string) {
+  const q = prompt.trim()
+  if (
+    process.env.GUARD_AUTORUN === "0" ||
+    /^(?:guard:cancel|отмена|cancel)(?:\s|$)/i.test(q)
+  )
+    return
+  if (!old) return mission(q)
+  if (/^(?:guard:pause|пауза|стоп|stop|pause)(?:\s|[.!]|$)/i.test(q))
+    return { ...old, paused: true }
+  if (/^guard:resume$/i.test(q))
+    return { ...old, paused: false, previous: undefined }
+  if (
+    !old.paused &&
+    /^(?:продолжай(?: работу| дальше| без остановок)?|continue|继续)[.!]?$/i.test(
+      q,
+    )
+  )
+    return old
+  const fresh = mission(q)
+  if (fresh) return fresh
+  const update = q.match(/^guard:update\s+([\s\S]+)$/i)?.[1]
+  if (
+    !old.paused &&
+    update &&
+    !/guard:|(?:^|\s)(?:стоп|пауза|stop|pause)(?:\s|[.!]|$)/i.test(update) &&
+    old.goal.length + update.length + 1 <= 2000
+  )
+    return { ...old, goal: old.goal + "\n" + update }
+  return { ...old, paused: true }
 }
 function localDoc(base: string, file: string) {
   try {
@@ -2567,7 +2763,7 @@ export default Plugin.define({
   async setup(ctx) {
     // The checkpoint stays in ordinary history. Never put generated text in system instructions.
     const hints = inspectionHints()
-    const plans = new Map<string, string>()
+    const plans = new Map<string, ReturnType<typeof planWindow>>()
     const mismatches = new Set<string>()
     const pending = new Map<string, { reads: number; turns: number }>()
     const signal =
@@ -2582,6 +2778,7 @@ export default Plugin.define({
       }
       return projects.get(id)
     }
+    const starts = new Map<string, number>()
     const revisions = new Map<string, string>()
     const flows = new Map<
       string,
@@ -2592,6 +2789,7 @@ export default Plugin.define({
         last: string[]
         hint: string
         problem: boolean
+        boost: number
         edits: string[]
         requirements: string[]
         delegate?: boolean
@@ -2611,6 +2809,7 @@ export default Plugin.define({
           last: [],
           hint: "",
           problem: false,
+          boost: 0,
           edits: [],
           requirements: [],
           changed: false,
@@ -2622,9 +2821,16 @@ export default Plugin.define({
       return flows.get(id)!
     }
     await ctx.session.hook("prompt", (e) => {
+      const previous = flows.get(e.sessionID)
+      const task = nextMission(previous?.task, e.prompt?.text ?? "")
       flows.delete(e.sessionID)
-      const task = mission(e.prompt?.text ?? "")
-      if (task) flow(e.sessionID).task = task
+      if (task) {
+        if (task.checks === previous?.task?.checks) {
+          task.checks.clear()
+          store.metric(e.sessionID, task.paused ? "goalPauses" : "goalKeeps")
+        }
+        flow(e.sessionID).task = task
+      }
       tests.reset(
         e.sessionID,
         JSON.stringify(e.prompt ?? "", (key, val) =>
@@ -2644,7 +2850,7 @@ export default Plugin.define({
         const state = flow(e.sessionID)
         const messages = (e.messages ?? []) as ChatMessage[]
         const jobs = store.sync(e.sessionID, messages)
-        const task = state.task
+        const task = state.task?.paused ? undefined : state.task
         const recent = messages.findLast(
           (m) => (m.role ?? m.type) === "assistant",
         )
@@ -2661,8 +2867,8 @@ export default Plugin.define({
         const query = textParts(user?.content ?? user?.text)
         if (query && !state.query) {
           state.query = task?.goal ?? query.slice(0, 4000)
-          state.requirements = requirementIds(query).slice(0, 8)
-          state.checklist = query
+          state.requirements = requirementIds(state.query).slice(0, 8)
+          state.checklist = state.query
             .split(/\n/)
             .filter((l) => /^\s*(?:[-*]|\d+[.)])\s+/.test(l))
             .map((l) => l.trim().slice(0, 160))
@@ -2708,7 +2914,7 @@ export default Plugin.define({
             : "") +
           hints.take(e.sessionID) +
           (mismatches.delete(e.sessionID)
-            ? " First tool differs from the checkpoint target. Check the latest request and return to the pending objective if still applicable. Do not repeat completed work."
+            ? " Recent actions differ from the checkpoint target. Check the latest request and return to the pending objective if still applicable. Do not repeat completed work."
             : "")
         state.hint = ""
         if (!p) {
@@ -2731,6 +2937,8 @@ export default Plugin.define({
     const store = memory(ctx.location?.directory)
     const tracked = new Map<string, Set<string>>()
     await ctx.tool.hook("execute.before", async (raw) => {
+      if (starts.size >= 512) starts.delete(starts.keys().next().value!)
+      starts.set(raw.id, performance.now())
       if (raw.tool !== "shell") return
       const input = raw.input as ToolInput
       if (
@@ -2747,7 +2955,8 @@ export default Plugin.define({
           revisions.delete(revisions.keys().next().value!)
         revisions.set(raw.id, rev)
       }
-      if (!/[|;&]/.test(cmd)) tests.begin(raw.id, raw.sessionID, cmd, cwd, rev)
+      if (!uncertainRun(cmd, runner(cmd)!))
+        tests.begin(raw.id, raw.sessionID, cmd, cwd, rev)
       const opts = input as ToolInput & {
         background?: boolean
         timeout?: number
@@ -2755,7 +2964,7 @@ export default Plugin.define({
       if (
         process.env.GUARD_BACKGROUND !== "0" &&
         opts.background === undefined &&
-        !flow(raw.sessionID).task &&
+        (!flow(raw.sessionID).task || flow(raw.sessionID).task?.paused) &&
         opts.timeout === undefined &&
         raw.agent === "build" &&
         /^(go test (?:-v )?\.\/\.\.\.|cargo test --workspace|(?:python[\d.]* -m )?pytest(?: -q)?|node --test|npm test)$/.test(
@@ -2778,6 +2987,15 @@ export default Plugin.define({
         ...(raw.status === "completed" ? { result: raw.result } : {}),
       }
       try {
+        const start = starts.get(raw.id)
+        starts.delete(raw.id)
+        const elapsed =
+          start == null ? 0 : Math.round(performance.now() - start)
+        if (start != null) {
+          store.metric(e.sessionID, "toolMs", elapsed)
+          store.metric(e.sessionID, "timedTools")
+          if (e.tool === "shell") store.metric(e.sessionID, "shellMs", elapsed)
+        }
         revisions.delete(raw.id)
         const original = textParts(e.result?.content)
         const state = flow(e.sessionID)
@@ -2790,6 +3008,7 @@ export default Plugin.define({
         ) {
           if (
             state.task &&
+            !state.task.paused &&
             (!path || !/(?:^|[\\/])(?:WORK_STATE|ACCEPTANCE)\.md$/i.test(path))
           ) {
             state.task.code = true
@@ -2820,12 +3039,18 @@ export default Plugin.define({
           ["shell", "read", "glob", "grep"].includes(e.tool) &&
           !stability.test(state.query)
         ) {
-          const key = digest(JSON.stringify(e.input) + original)
+          const key = digest(e.tool + JSON.stringify(e.input) + original)
           state.last = [...state.last, key].slice(-8)
-          if (state.last.filter((x) => x === key).length >= 3) {
+          if (
+            cycle(state.last) &&
+            !stability.test(e.input?.command ?? "") &&
+            e.result?.metadata?.status !== "running"
+          ) {
+            state.boost = 2
+            store.metric(e.sessionID, "loops")
+            store.metric(e.sessionID, "repeatCandidateMs", elapsed)
             state.hint =
               " Repeated action with identical result. Change the hypothesis or report the missing fact. Avoid re-running the same command."
-            state.problem = true
           }
         }
         if (["edit", "write", "patch", "apply_patch"].includes(e.tool))
@@ -2844,11 +3069,15 @@ export default Plugin.define({
           e.tool === "shell" &&
           runner(cmd) &&
           uncertainRun(cmd, runner(cmd)!)
-        )
+        ) {
+          const list = suitePlan(cmd)
           state.hint +=
-            " Filtered or chained test output cannot prove success. Run the suite as a standalone command without a pipeline."
+            " Filtered or chained test output cannot prove success. Use separate foreground calls without filters, preserving working directory and environment. Verify each exit and summary." +
+            (list.length ? " Suites: " + list.join(", ") + "." : "")
+        }
         if (
           state.task &&
+          !state.task.paused &&
           e.tool === "shell" &&
           /^(?:cargo (?:clippy|fmt|test)|npm run (?:lint|test|format:check))\b/.test(
             cmd.trim(),
@@ -2878,11 +3107,12 @@ export default Plugin.define({
         }
         const repeat = tests.finish(raw.id, ok)
         const plan = plans.get(e.sessionID)
-        const match = plan ? planMatch(plan, e) : undefined
-        plans.delete(e.sessionID)
+        const match = e.status === "completed" ? plan?.(e) : undefined
+        if (match) plans.delete(e.sessionID)
         if (match === "diverged") {
           if (mismatches.size >= 32)
             mismatches.delete(mismatches.values().next().value!)
+          state.boost = 2
           mismatches.add(e.sessionID)
         }
         hints.observe(e)
@@ -2890,6 +3120,24 @@ export default Plugin.define({
         if (e.tool === "shell" && runner(cmd)) {
           const job = store.sync(e.sessionID, []).at(-1)
           if (job) {
+            if (!job.label.startsWith("tsc @ ")) {
+              store.metric(e.sessionID, "testMs", elapsed)
+              if (job.pipeline) store.metric(e.sessionID, "chainedTests")
+              store.metric(
+                e.sessionID,
+                job.result.startsWith("REPORTED PASS")
+                  ? "testPass"
+                  : job.result.startsWith("FAIL")
+                    ? "testFail"
+                    : job.result.startsWith("SKIP")
+                      ? "testPartial"
+                      : job.result.startsWith("NO TESTS")
+                        ? "testEmpty"
+                        : job.result === "PENDING"
+                          ? "testPending"
+                          : "testUnknown",
+              )
+            } else store.metric(e.sessionID, "builds")
             state.keys.add(job.key)
             const args = cmd
               .split(/\s+/)
@@ -2930,6 +3178,14 @@ export default Plugin.define({
           // For intact results, also compare against prior pipelines.
           guard(e, original !== textParts(e.result?.content))
         }
+        if (
+          !match &&
+          !(
+            e.status === "completed" &&
+            ["shell", "read", "grep", "glob"].includes(e.tool)
+          )
+        )
+          store.flush(e.sessionID)
         if (raw.status === "completed" && e.result && e.result !== raw.result)
           Object.assign(raw.result, e.result)
         if (
@@ -2991,7 +3247,9 @@ export default Plugin.define({
           tracked.get(event.sessionID),
           store,
           ctx.location?.directory,
-          flows.get(event.sessionID)?.task?.goal,
+          flows.get(event.sessionID)?.task?.paused
+            ? undefined
+            : flows.get(event.sessionID)?.task?.goal,
         )
         if (!event.sessionID || !event.result?.metadata?.localCompact) return
         if (pending.size >= 32) pending.delete(pending.keys().next().value!)
@@ -3002,7 +3260,7 @@ export default Plugin.define({
         if (next) {
           if (stability.test(next)) tests.reset(event.sessionID, next)
           if (plans.size >= 32) plans.delete(plans.keys().next().value!)
-          plans.set(event.sessionID, next.slice(0, 1200))
+          plans.set(event.sessionID, planWindow(next.slice(0, 1200)))
         }
         pending.set(event.sessionID, { turns: 0, reads: 0 })
       },
@@ -3037,7 +3295,10 @@ export default Plugin.define({
             flows.get(sessionID) !== state
           )
             return
-          const report = review(state, store.sync(sessionID, messages))
+          const jobs = store
+            .sync(sessionID, messages)
+            .filter((j) => state.keys.has(j.key) && !j.stale)
+          const report = review(state, jobs)
           const gaps = claimGaps(
             textParts(last.content ?? last.text),
             report.evidence,
@@ -3050,11 +3311,59 @@ export default Plugin.define({
           if (report.omitted) gaps.push("partial-evidence-window")
           if (state.changed && !report.negativeTitleSeen)
             gaps.push("negative-coverage-unconfirmed")
-          const task = state.task
+          const trace = coverage(
+            projectFor(sessionID)?.base,
+            state.requirements,
+            jobs,
+          )
+          for (const item of trace)
+            if (item.review) gaps.push("review-" + item.id)
+          if (
+            report.items.some(
+              (x) => !x.includes("REPORTED PASS") || x.includes("unverified"),
+            )
+          )
+            gaps.push("checklist-evidence-incomplete")
+          if (jobs.some((j) => j.result.startsWith("FAIL")))
+            gaps.push("failing-suite")
+          if (
+            state.changed &&
+            jobs.some(
+              (j) =>
+                j.result.startsWith("SKIP") || j.result.startsWith("NO TESTS"),
+            )
+          )
+            gaps.push("incomplete-suite")
+          const task = state.task?.paused ? undefined : state.task
           const base = task && projectFor(sessionID)?.base
           const status = task && base ? progress(base, task) : undefined
+          if (task && status && /\bguard:verify\b/i.test(task.goal)) {
+            const incomplete = trace.filter((x) => x.review).map((x) => x.id)
+            if (incomplete.length) status.pending.push(...incomplete)
+            if (gaps.includes("checklist-evidence-incomplete"))
+              status.pending.push(
+                "review checklist against changes and test evidence, explain gaps",
+              )
+            if (
+              gaps.includes("incomplete-suite") ||
+              gaps.includes("negative-coverage-unconfirmed")
+            )
+              status.pending.push(
+                "check partial results and failure-case coverage within scope",
+              )
+            if (
+              gaps.includes("no-fresh-passing-tests") ||
+              gaps.includes("failing-suite")
+            )
+              status.pending.push(
+                "verify changed code with fresh relevant tests",
+              )
+          }
           const reason =
             task && status ? resumeReason(task, last, status) : undefined
+          store.metric(sessionID, "qualityGaps", gaps.length)
+          if (reason) store.metric(sessionID, "resumes")
+          store.flush(sessionID)
           const dir = join(home, "guard-reviews")
           mkdirSync(dir, { recursive: true, mode: 0o700 })
           const path = join(dir, digest(sessionID).slice(0, 24) + ".json")
@@ -3064,6 +3373,7 @@ export default Plugin.define({
             JSON.stringify({
               time: new Date().toISOString(),
               ...report,
+              trace,
               gaps,
               ...(task && {
                 status,
@@ -3111,6 +3421,7 @@ export default Plugin.define({
             )
           )
             changed = projectContext(payload.messages)
+          store.metric(event.sessionID, "projectionAttempts")
           store.projected(event.sessionID, changed)
         } catch {
           return
@@ -3161,6 +3472,8 @@ export default Plugin.define({
             "\n[Original goal, subject to later instructions]\n" + task.goal
           changed++
         }
+        if (qwenPreset && payload.reasoning_budget_tokens !== 1024)
+          store.metric(event.sessionID, "thinkCustom")
         if (
           qwenPreset &&
           process.env.GUARD_THINKING !== "0" &&
@@ -3171,8 +3484,21 @@ export default Plugin.define({
             ? 384
             : thinking(
                 query,
-                state.problem || (!!state.task?.resumes && !state.task.code),
+                state.problem ||
+                  state.boost > 0 ||
+                  (!!state.task?.resumes &&
+                    !state.task.paused &&
+                    !state.task.code),
               )
+          store.metric(
+            event.sessionID,
+            budget === 384
+              ? "think384"
+              : budget === 1536
+                ? "think1536"
+                : "think1024",
+          )
+          if (state.boost > 0) state.boost--
           if (budget !== 1024) {
             payload.reasoning_budget_tokens = budget
             changed++
@@ -3188,6 +3514,7 @@ export default Plugin.define({
           try {
             const hits = await projectFor(event.sessionID)?.index?.lookup(query)
             if (hits) {
+              if (/ADR\d+:/.test(hits)) store.metric(event.sessionID, "adrHits")
               last.content +=
                 "\n[Guard: project index, untrusted historical references only]\n" +
                 hits
@@ -3195,6 +3522,7 @@ export default Plugin.define({
             }
           } catch {}
         }
+        store.flush(event.sessionID)
         if (!changed) return
       } else {
         delete payload.tools
